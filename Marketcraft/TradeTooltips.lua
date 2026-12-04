@@ -1,0 +1,159 @@
+local _, addon = ...
+local L = addon.L
+
+local function crateOptions(data, known)
+    local amounts, names = {}, {}
+    for _, item in ipairs(known) do
+        amounts[item[1]] = item[2]
+        local name = C_Item.GetItemNameByID(item[1])
+        if name then names[name] = item[1] end
+    end
+    for _, line in ipairs(data and data.lines or {}) do
+        local text = line.leftText
+        if type(text) == "string" and not (issecretvalue and issecretvalue(text)) then
+            text = text:gsub("|n", "\n"):gsub("|cn[%w_]+:", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+                :gsub("–", "-"):gsub("•", "-")
+            for part in text:gmatch("[^\r\n]+") do
+                local quantity, label = part:match("%-%s*(%d+)%s*[xX]?%s+(.+)")
+                if quantity then
+                    local id = tonumber(label:match("|Hitem:(%d+)")) or names[strtrim(label)]
+                    if id and amounts[id] and tonumber(quantity) > 0 then amounts[id] = tonumber(quantity) end
+                end
+            end
+        end
+    end
+    return amounts
+end
+
+local function price(item, quantity)
+    return addon.MaterialCost({ingredients = {[item] = quantity}})
+end
+
+local function itemLabel(id, quantity)
+    local name = C_Item.GetItemNameByID(id)
+    if not name and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+    return ("%s × %s"):format(addon.FormatQuantity(quantity), name or addon.Name(id))
+end
+
+local function priceText(cost, estimated)
+    if not cost then return L.TRADE_NO_PRICE end
+    local money = addon.Money(cost)
+    return estimated and L.TRADE_STOCK_ESTIMATE:format(money) or money
+end
+
+local function cheapestOption(known, data)
+    local amounts = crateOptions(data, known)
+    local bestItem, bestCost, bestEstimated, priced = nil, nil, false, 0
+    for _, item in ipairs(known) do
+        local id = item[1]
+        local cost, estimated = price(id, amounts[id])
+        if cost then priced = priced + 1 end
+        if cost and (not bestCost or cost < bestCost) then
+            bestItem, bestCost, bestEstimated = id, cost, estimated
+        end
+    end
+    return bestItem, bestCost, bestItem and amounts[bestItem], priced, bestEstimated
+end
+
+function addon.TradeSearchItems(id)
+    local crate = addon.tradeCrates[id]
+    local writ = addon.tradeWrits[id]
+    if not crate and not writ then return end
+    if crate then
+        local data = C_TooltipInfo and C_TooltipInfo.GetItemByID and C_TooltipInfo.GetItemByID(id)
+        local best = cheapestOption(crate, data)
+        if best then return {best} end
+    end
+    local ids = {}
+    for _, item in ipairs(crate or writ.items) do ids[#ids + 1] = item[1] end
+    return ids
+end
+
+local function showCrate(tooltip, data, known, estimated)
+    local bestItem, bestCost, amount, priced, priceEstimated = cheapestOption(known, data)
+    tooltip:AddLine(" ")
+    tooltip:AddLine(L.TRADE_CRATE_HEADING, 1, 0.82, 0)
+    if bestItem then
+        addon.TooltipValue(tooltip, itemLabel(bestItem, amount), priceText(bestCost, estimated or priceEstimated))
+        if priced < #known then
+            return L.TRADE_CRATE_PARTIAL:format(priced, #known)
+        end
+    else
+        return L.TRADE_NO_PRICE
+    end
+end
+
+local function turnInZone(writ)
+    local mapID = writ.map
+    if not mapID then return end
+    local info = mapID and C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(mapID)
+    local name = info and info.name
+    if type(name) == "string" and not (issecretvalue and issecretvalue(name)) and strtrim(name) ~= "" then
+        return name
+    end
+    return L.TRADE_ZONES[mapID]
+end
+
+local function showWrit(tooltip, writ, estimated)
+    tooltip:AddLine(" ")
+    tooltip:AddLine(L.TRADE_WRIT_HEADING, 1, 0.82, 0)
+    for _, item in ipairs(writ.items) do
+        local cost, priceEstimated = price(item[1], item[2])
+        addon.TooltipValue(tooltip, itemLabel(item[1], item[2]), priceText(cost, estimated or priceEstimated))
+    end
+    local zone = turnInZone(writ)
+    if zone then addon.TooltipValue(tooltip, L.TRADE_TURN_IN, zone) end
+end
+
+local function addTradeLines(tooltip, id, data)
+    local crate = addon.tradeCrates[id]
+    local writ = addon.tradeWrits[id]
+    if not crate and not writ then return end
+    local market = addon.Market()
+    local estimated = market.browse or not market.at
+    local coverage
+    if crate then
+        coverage = showCrate(tooltip, data, crate, estimated)
+    else
+        showWrit(tooltip, writ, estimated)
+    end
+    if coverage then addon.TooltipHint(tooltip, coverage) end
+    addon.TooltipHint(tooltip, L.TRADE_SEARCH_HINT)
+end
+
+local explicitItem
+
+function addon.ShowTradeItemTooltip(tooltip, owner, id)
+    tooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    explicitItem = id
+    tooltip:SetItemByID(id)
+    explicitItem = nil
+    local data = C_TooltipInfo and C_TooltipInfo.GetItemByID and C_TooltipInfo.GetItemByID(id)
+    addTradeLines(tooltip, id, data)
+    tooltip:Show()
+end
+
+local function onItem(tooltip, data)
+    if not addon.db or not data or explicitItem then return end
+    if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then return end
+    if tooltip == GameTooltip and addon.WatchBankHistoryCell then
+        addon.WatchBankHistoryCell(tooltip:GetOwner())
+    end
+    local id = addon.Positive(data.id)
+    if not id and tooltip.GetItem then
+        local _, link = tooltip:GetItem()
+        if type(link) == "string" and not (issecretvalue and issecretvalue(link)) then
+            id = tonumber(link:match("item:(%d+)"))
+        end
+    end
+    if not id or not (addon.tradeCrates[id] or addon.tradeWrits[id]) then return end
+    if tooltip == GameTooltip then
+        if addon.WatchTradeBagItem then addon.WatchTradeBagItem(tooltip) end
+        if addon.WatchTradeAuctionItem then addon.WatchTradeAuctionItem(tooltip, id) end
+    end
+    addTradeLines(tooltip, id, data)
+end
+
+if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, onItem)
+end
