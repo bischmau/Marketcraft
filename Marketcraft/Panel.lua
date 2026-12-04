@@ -1,0 +1,790 @@
+local _, addon = ...
+local L = addon.L
+local panel, scanPercent, scanButton, fallbackTab, emptyState
+local mode, page = "recipes", 1
+local rows, headers = {}, {}
+local sorting = {recipes = {column = 6, ascending = false}, favorites = {column = 5, ascending = true}}
+local sortFields = {
+    recipes = {"name", "available", "cost", "price", "cut", "net"},
+    favorites = {"name", "available", "price", "typical", "delta", "guidance"},
+}
+local professionButton, switchRecipes, switchFavorites, stamp, hint, pageLabel, search, previous, following
+local buyOnlyCheck
+local pageSize = 13
+local firstRowTop = 97
+local shortProfessionNames = {
+    ["Leatherworking"] = "Leatherw.",
+    ["Blacksmithing"] = "Blacksmith.",
+    ["Jewelcrafting"] = "Jewelcraft.",
+    ["Lederverarbeitung"] = "Lederverarb.",
+    ["Schmiedekunst"] = "Schmieden",
+    ["Ingenieurskunst"] = "Ingenieurk.",
+    ["Verzauberkunst"] = "Verzauberung",
+    ["Inschriftenkunde"] = "Inschriften",
+}
+
+local function label(parent, font, x, y, width, align)
+    local text = parent:CreateFontString(nil, "OVERLAY", font)
+    text:SetPoint("TOPLEFT", x, y)
+    text:SetWidth(width)
+    text:SetJustifyH(align or "LEFT")
+    text:SetWordWrap(false)
+    return text
+end
+
+local function minimumRecipeProfit()
+    local level = UnitLevel and UnitLevel("player") or 40
+    return addon.preferences.manualProfit or addon.DefaultProfitThreshold(level)
+end
+
+local function button(text, x, y, width, click)
+    local b = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    b:SetSize(width, 24)
+    b:SetPoint("TOPLEFT", x, y)
+    b:SetText(text)
+    b:SetScript("OnClick", click)
+    return b
+end
+
+local function professionals()
+    local names = addon.LearnedCraftingProfessions()
+    local ids = {}
+    for id in pairs(names) do ids[#ids + 1] = id end
+    table.sort(ids)
+    if not names[addon.char.primary] then addon.char.primary = ids[1] end
+    return ids, names
+end
+
+function addon.CycleProfession()
+    local ids, names = professionals()
+    if #ids < 2 then return end
+    for i, id in ipairs(ids) do
+        if id == addon.char.primary then
+            addon.char.primary = ids[i % #ids + 1]
+            break
+        end
+    end
+    page = 1
+    addon.Refresh()
+    return names[addon.char.primary]
+end
+
+local function recipeRows(query, minimumProfit, minimumMargin)
+    local list = {}
+    local profession = addon.char.professions[addon.char.primary]
+    for recipeID, recipe in pairs(profession and profession.recipes or {}) do
+        if recipe.name:lower():find(query, 1, true) then
+            local quote = addon.RecipeQuote(recipe, recipeID)
+            if quote.available and quote.price and quote.vendor and quote.price > quote.vendor
+                and quote.net and quote.net >= minimumProfit
+                and (minimumMargin == 0 or quote.net * 100 >= quote.price * (quote.yield or recipe.yield) * minimumMargin) then
+                list[#list + 1] = {id = recipe.output, name = recipe.name, recipe = recipe, recipeID = recipeID, quote = quote}
+            end
+        end
+    end
+    for id, quote in pairs(addon.LeatherDeals()) do
+        local name = addon.Name(id)
+        if name:lower():find(query, 1, true) then
+            list[#list + 1] = {id = id, name = L.VENDOR_STACK_NAME:format(name, addon.FormatQuantity(quote.count)),
+                stackDeal = true, quote = quote}
+        end
+    end
+    return list
+end
+
+local function favoriteRows(query)
+    local list = {}
+    for key, favorite in pairs(addon.char.favorites) do
+        local id = favorite.itemID
+        local fullName = addon.Name(id)
+        local name = addon.ShortItemName(id, fullName)
+        if name:lower():find(query, 1, true) or fullName:lower():find(query, 1, true) then
+            local price, available, typical, guidance, delta, days, quoteAt, target, period = addon.FavoriteQuote(id)
+            if addon.IsFavoriteVariant(favorite) then guidance, delta = L.BASE_VARIANT, nil end
+            if not addon.preferences.favoriteBuyOnly or guidance == L.BUY then
+                list[#list + 1] = {id = id, name = name, price = price, available = available,
+                    typical = typical, guidance = guidance, delta = delta, days = days, quoteAt = quoteAt,
+                    target = target, medianPeriod = period, favoriteKey = key}
+            end
+        end
+    end
+    return list
+end
+
+local function sortRows(list)
+    local state = sorting[mode]
+    local field = sortFields[mode][state.column]
+    local function value(row)
+        local result = field == "name" and row.name or (row.quote or row)[field]
+        if type(result) == "string" then return result:lower() end
+        return result
+    end
+    table.sort(list, function(a, b)
+        local av, bv = value(a), value(b)
+        if av ~= bv then
+            if av == nil then return false end
+            if bv == nil then return true end
+            if state.ascending then return av < bv end
+            return av > bv
+        end
+        if a.name ~= b.name then return a.name < b.name end
+        if a.id ~= b.id then return a.id < b.id end
+        return tostring(a.recipeID or a.favoriteKey or "") < tostring(b.recipeID or b.favoriteKey or "")
+    end)
+end
+
+local profitDivider
+local quoteKeys = {"MATERIAL_COST", "CUT", "UNIT_SALE_PRICE", "RECIPE_PROFIT"}
+
+local function recipeAmounts(quote)
+    local money = addon.Money
+    return {
+        money(quote.cost and -quote.cost), money(quote.cut and -quote.cut),
+        money(quote.price), money(quote.net),
+    }
+end
+
+local professionSummary
+
+local function overlapsProfessionContent(frame, left, bottom, right, top)
+    if not frame.GetChildren then return false end
+    for _, child in ipairs({frame:GetChildren()}) do
+        if child:IsShown() then
+            if child.GetReagentSlotSchematic or child == AuctionatorCraftingInfoProfessionsFrame then
+                local x, y, width, height = child:GetRect()
+                if x and y and x < right and x + width > left and y < top and y + height > bottom then
+                    return true
+                end
+            elseif child ~= professionSummary and overlapsProfessionContent(child, left, bottom, right, top) then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function refreshProfessionSummary()
+    local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
+    local form = page and page.SchematicForm
+    if not addon.preferences.professionQuote or not addon.IsFactionAuctionHouse(addon.lastHouse)
+        or not form or not form:IsVisible() then
+        if professionSummary then
+            professionSummary:Hide()
+            professionSummary.compact:Hide()
+        end
+        return
+    end
+    if not professionSummary then
+        local summary = CreateFrame("Frame", nil, form)
+        summary:SetSize(205, 61)
+        if form.TrackRecipeCheckbox then
+            summary:SetPoint("BOTTOMRIGHT", form.TrackRecipeCheckbox, "LEFT", -18, -8)
+        else
+            summary:SetPoint("BOTTOMLEFT", form, "BOTTOMLEFT", 14, 10)
+        end
+        local compact = CreateFrame("Frame", nil, form)
+        compact:SetSize(205, 18)
+        compact:EnableMouse(true)
+        compact:Hide()
+        compact.caption = label(compact, "GameFontHighlight", 0, 0, 205, "RIGHT")
+        compact:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine("Marketcraft")
+            if summary.depositLabel:IsShown() then
+                addon.TooltipValue(GameTooltip, L.DEPOSIT, summary.depositAmount:GetText())
+            end
+            for i, key in ipairs(quoteKeys) do
+                addon.TooltipValue(GameTooltip, L[key], summary.amounts[i]:GetText())
+            end
+            if summary.notice:IsShown() then GameTooltip:AddLine(summary.notice:GetText(), 0.90, 0.74, 0.46, true) end
+            GameTooltip:Show()
+        end)
+        local function hideCompactTooltip(self)
+            if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+        end
+        compact:SetScript("OnLeave", hideCompactTooltip)
+        compact:SetScript("OnHide", hideCompactTooltip)
+        summary.compact = compact
+        summary.amounts = {}
+        summary.depositLabel = label(summary, "GameFontNormal", 0, 15, 95)
+        summary.depositLabel:SetText(L.DEPOSIT)
+        summary.depositAmount = label(summary, "GameFontHighlight", 95, 15, 110, "RIGHT")
+        summary.notice = label(summary, "GameFontHighlightSmall", 0, 17, 205)
+        summary.notice:SetTextColor(0.90, 0.74, 0.46)
+        for i, key in ipairs(quoteKeys) do
+            local y = -(i - 1) * 15 - (i == 4 and 3 or 0)
+            label(summary, "GameFontNormal", 0, y, 95):SetText(L[key])
+            summary.amounts[i] = label(summary, "GameFontHighlight", 95, y, 110, "RIGHT")
+        end
+        local divider = summary:CreateTexture(nil, "ARTWORK")
+        divider:SetColorTexture(0.65, 0.58, 0.45, 0.45)
+        divider:SetSize(110, 1)
+        divider:SetPoint("TOPRIGHT", 0, -44)
+        professionSummary = summary
+        if form.Init then
+            hooksecurefunc(form, "Init", function()
+                C_Timer.After(0, refreshProfessionSummary)
+            end)
+        end
+        form:HookScript("OnHide", function()
+            summary:Hide()
+            compact:Hide()
+        end)
+        form:HookScript("OnSizeChanged", function()
+            C_Timer.After(0, refreshProfessionSummary)
+        end)
+    end
+    local info = form.GetRecipeInfo and form:GetRecipeInfo()
+    local recipeID = info and info.recipeID
+    if not info or not info.learned or not recipeID then
+        professionSummary:Hide()
+        professionSummary.compact:Hide()
+        return
+    end
+    local recipe = addon.ReadProfessionRecipe(recipeID)
+    local quote = recipe and addon.RecipeQuote(recipe, recipeID, form) or {}
+    for i, amount in ipairs(recipeAmounts(quote)) do
+        professionSummary.amounts[i]:SetText(amount)
+    end
+    local showDeposit = addon.preferences.depositDuration ~= 0
+    professionSummary.depositLabel:SetShown(showDeposit)
+    professionSummary.depositAmount:SetShown(showDeposit)
+    if showDeposit then
+        professionSummary.depositAmount:SetText(addon.Money(quote.deposit and -quote.deposit))
+    end
+    local noticeText
+    local minimum = minimumRecipeProfit() * 100
+    if quote.price and quote.cut and quote.vendor and quote.vendor > 0 then
+        local amount = quote.yield or recipe.yield
+        if quote.price * amount - quote.cut <= quote.vendor * amount then
+            noticeText = L.RECIPE_PREFER_VENDOR
+        end
+    end
+    if not noticeText and quote.net then
+        if quote.net <= 0 then
+            noticeText = L.RECIPE_NO_CRAFT_PROFIT
+        elseif quote.net < minimum then
+            noticeText = L.RECIPE_BELOW_MINIMUM:format(addon.Money(minimum))
+        end
+    end
+    local notice = professionSummary.notice
+    notice:ClearAllPoints()
+    notice:SetPoint("TOPLEFT", 0, showDeposit and 32 or 17)
+    notice:SetText(noticeText or "")
+    notice:SetShown(noticeText ~= nil)
+    local profit = professionSummary.amounts[4]
+    if quote.net and quote.net > 0 then
+        profit:SetTextColor(0.45, 0.9, 0.55)
+    elseif quote.net and quote.net < 0 then
+        profit:SetTextColor(1, 0.43, 0.43)
+    else
+        profit:SetTextColor(1, 1, 1)
+    end
+    professionSummary:Show()
+    local summary = professionSummary
+    local compact = summary.compact
+    local x, y, width, height
+    if summary.GetRect then x, y, width, height = summary:GetRect() end
+    local extraTop = noticeText and (showDeposit and 52 or 37) or (showDeposit and 30 or 0)
+    if x and y and overlapsProfessionContent(form, x, y, x + width, y + height + extraTop + 3) then
+        summary:Hide()
+        compact:ClearAllPoints()
+        if overlapsProfessionContent(form, x, y, x + width, y + 20) then
+            local output = form.OutputIcon or form.TrackRecipeCheckbox
+            compact:SetWidth(24)
+            compact.caption:SetWidth(24)
+            if output == form.OutputIcon and output then
+                compact:SetPoint("BOTTOMRIGHT", output, "BOTTOMRIGHT", 0, 0)
+            elseif output then
+                compact:SetPoint("RIGHT", output, "LEFT", -3, 0)
+            else
+                compact:SetPoint("TOPRIGHT", form, "TOPRIGHT", -8, -8)
+            end
+            compact.caption:SetText("MC")
+            compact.caption:SetTextColor(1, 0.82, 0)
+        else
+            compact:SetWidth(width)
+            compact.caption:SetWidth(width)
+            compact:SetPoint("BOTTOMLEFT", summary, "BOTTOMLEFT")
+            compact.caption:SetText(L.RECIPE_PROFIT .. "  " .. profit:GetText())
+            compact.caption:SetTextColor(profit:GetTextColor())
+        end
+        compact:Show()
+    else
+        compact:Hide()
+    end
+end
+
+local function details(button)
+    local row = button.row
+    if not row then return end
+    local money = addon.Money
+    GameTooltip:SetOwner(button, "ANCHOR_CURSOR")
+    GameTooltip:AddLine(row.name, addon.QualityColor(row.id))
+    GameTooltip:AddLine(" ")
+    if row.recipe then
+        local quote = row.quote
+        for i, amount in ipairs(recipeAmounts(quote)) do
+            addon.TooltipValue(GameTooltip, L[quoteKeys[i]], amount)
+        end
+        local profitIndex = GameTooltip.NumLines and GameTooltip:NumLines()
+        local line = profitIndex and _G["GameTooltipTextRight" .. profitIndex]
+        if line then
+            if not profitDivider then
+                profitDivider = GameTooltip:CreateTexture(nil, "ARTWORK")
+                profitDivider:SetColorTexture(0.65, 0.58, 0.45, 0.45)
+                profitDivider:SetHeight(2)
+                GameTooltip:HookScript("OnTooltipCleared", function() profitDivider:Hide() end)
+                GameTooltip:HookScript("OnHide", function() profitDivider:Hide() end)
+            end
+            profitDivider:ClearAllPoints()
+            local width = line:GetStringWidth()
+            for index = profitIndex - 3, profitIndex - 1 do
+                local amount = _G["GameTooltipTextRight" .. index]
+                if amount then width = math.max(width, amount:GetStringWidth()) end
+            end
+            profitDivider:SetWidth(width + 4)
+            profitDivider:SetPoint("BOTTOMRIGHT", line, "TOPRIGHT", 0, 0)
+            profitDivider:Show()
+        end
+        if addon.preferences.depositDuration ~= 0 then
+            addon.TooltipValue(GameTooltip, L.DEPOSIT, money(quote.deposit and -quote.deposit))
+        end
+        if next(row.recipe.ingredients) then
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddLine(L.REAGENTS)
+            local materials = {}
+            for id, quantity in pairs(row.recipe.ingredients) do
+                materials[#materials + 1] = {id = id, name = addon.Name(id), quantity = quantity}
+            end
+            table.sort(materials, function(a, b)
+                if a.name == b.name then return a.id < b.id end
+                return a.name < b.name
+            end)
+            for _, material in ipairs(materials) do
+                local price = addon.VendorMaterialPrice(material.id) or addon.LatestPrice(material.id)
+                addon.TooltipValue(GameTooltip, ("%s ×%s"):format(material.name, addon.FormatQuantity(material.quantity)), money(price) .. L.PER_ITEM)
+            end
+        end
+    elseif row.stackDeal then
+        local q = row.quote
+        GameTooltip:AddDoubleLine(L.STACK_PROFIT, money(q.net), 0.4, 1, 0.5, 1, 1, 1)
+        addon.TooltipValue(GameTooltip, L.STACK_COST, money(q.cost))
+        addon.TooltipValue(GameTooltip, L.STACK_VENDOR, money(q.price))
+        addon.TooltipValue(GameTooltip, L.STACK_COUNT, tostring(q.count))
+    else
+        if row.guidance == L.BUY_FROM_VENDOR then
+            GameTooltip:AddLine(L.VENDOR_CHEAPER_REASON)
+        else
+            addon.TooltipValue(GameTooltip, L.RECOMMENDATION, row.guidance)
+        end
+        if row.guidance == L.NOT_ENOUGH_HISTORY and row.days then
+            addon.TooltipValue(GameTooltip, L.FAVORITE_REFERENCE_DAYS, ("%d / 3"):format(row.days))
+        elseif row.guidance == L.STALE_SCAN and row.quoteAt and row.quoteAt > 0 then
+            addon.TooltipValue(GameTooltip, L.FAVORITE_PRICE_AS_OF,
+                addon.FormatScanTime(row.quoteAt, true))
+        end
+        addon.TooltipValue(GameTooltip, L.UNIT_SALE_PRICE, money(row.price))
+        if row.guidance == L.BUY_FROM_VENDOR then
+            addon.TooltipValue(GameTooltip, L.VENDOR_BUY_PRICE, money(addon.VendorBuyPrice(row.id)))
+        end
+        addon.TooltipValue(GameTooltip, L.HISTORY_MEDIAN, addon.WholeMoney(row.typical))
+        if row.medianPeriod then addon.TooltipValue(GameTooltip, L.HISTORY_MEDIAN_PERIOD, row.medianPeriod) end
+        if row.delta then
+            addon.TooltipValue(GameTooltip, L.DEVIATION, ("%+.0f%%"):format(row.delta))
+        end
+    end
+    local coverage = row.target and row.days < row.target and L.HISTORY_MEDIAN_DAYS:format(row.days, row.target)
+    addon.TooltipHints(GameTooltip, coverage, L.ROW_CLICK_HINT, row.recipe and L.RECIPE_SHOPPING_CLICK)
+    GameTooltip:Show()
+end
+
+function addon.UpdateScanProgress()
+    if not scanPercent then return end
+    local percent = addon.ScanProgress()
+    scanPercent:SetText(percent and ("%d%%"):format(percent) or "")
+end
+
+function addon.Refresh()
+    addon.RefreshHistory()
+    refreshProfessionSummary()
+    if not panel or not panel:IsVisible() then return end
+    local showRecipes = mode == "recipes"
+    local market = addon.Market()
+    local hasAuctionator = Auctionator ~= nil
+    local supported = addon.IsFactionAuctionHouse(addon.lastHouse)
+    scanButton:SetEnabled(hasAuctionator and supported)
+    stamp:SetText(not supported and "" or not hasAuctionator and L.AUCTIONATOR_MISSING or market.at and L.SCAN_STATUS:format(addon.FormatScanTime(market.at, true))
+        or (addon.HasAuctionatorCache() and L.CACHE_STATUS or L.FIRST_FULL_SCAN))
+    local ids, names = professionals()
+    professionButton:SetShown(showRecipes)
+    professionButton:SetEnabled(#ids > 1)
+    local professionName = names[addon.char.primary]
+    professionButton.fullName = professionName
+    local professionCaption = shortProfessionNames[professionName] or professionName or L.NO_PROFESSION_BUTTON
+    professionButton:SetText(professionCaption)
+    switchRecipes:SetEnabled(not showRecipes)
+    switchFavorites:SetEnabled(showRecipes)
+    local query = strtrim(search:GetText()):lower()
+    local threshold = minimumRecipeProfit()
+    buyOnlyCheck:SetShown(not showRecipes)
+    buyOnlyCheck:SetChecked(addon.preferences.favoriteBuyOnly)
+    local minimumMargin = addon.preferences.minimumMargin
+    local list = supported and (showRecipes and recipeRows(query, threshold * 100, minimumMargin) or favoriteRows(query)) or {}
+    local captions = showRecipes and {L.RECIPE, L.QUANTITY, L.MATERIAL_COST, L.UNIT_SALE_PRICE, L.CUT, L.PROFIT}
+        or {L.FAVORITE, L.QUANTITY, L.UNIT_SALE_PRICE, L.PREVIOUS_MEDIAN, L.DEVIATION, L.RECOMMENDATION_COLUMN}
+    sortRows(list)
+    local active = sorting[mode]
+    for i, header in ipairs(headers) do
+        local sorted = i == active.column
+        header.caption:SetWidth(header.columnWidth - (sorted and 13 or 0))
+        header.caption:SetText(captions[i])
+        if sorted then
+            local offset = math.min(header.caption:GetStringWidth() + 4, header.columnWidth - 9)
+            header.arrow:ClearAllPoints()
+            header.arrow:SetPoint("LEFT", header, "LEFT", offset, 0)
+            local top = active.ascending and 1 or 0
+            header.arrow:SetTexCoord(0, 0.5625, top, 1 - top)
+        end
+        header.arrow:SetShown(sorted)
+    end
+    local pages = math.max(1, math.ceil(#list / pageSize))
+    page = math.max(1, math.min(pages, page))
+    pageLabel:SetText(("%d / %d"):format(page, pages))
+    previous:SetEnabled(page > 1)
+    following:SetEnabled(page < pages)
+    for i, widget in ipairs(rows) do
+        local row = list[(page - 1) * pageSize + i]
+        widget.row = row
+        widget:SetShown(row ~= nil)
+        if row then
+            local money = addon.Money
+            local values
+            if showRecipes then
+                local q = row.quote
+                values = {row.name, addon.FormatQuantity(q.available), money(q.cost), money(q.price) .. (row.stackDeal and L.PER_STACK or ""), money(q.cut),
+                    money(q.net)}
+            else
+                values = {row.name, addon.FormatQuantity(row.available), money(row.price), addon.WholeMoney(row.typical),
+                    row.delta and ("%+.0f%%"):format(row.delta) or "—", row.guidance}
+            end
+            local recipeIcon = row.recipe and (row.recipe.icon
+                or (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(row.recipeID)))
+            widget.icon:SetTexture(recipeIcon or addon.ItemIcon(row.id))
+            widget.fields[1]:SetTextColor(addon.QualityColor(row.id))
+            for col, field in ipairs(widget.fields) do field:SetText(values[col]) end
+        end
+    end
+    local message, emptyMessage
+    if showRecipes then
+        message = L.RECIPE_THRESHOLD:format(threshold)
+        if minimumMargin > 0 then message = message .. " · " .. L.RECIPE_MARGIN_THRESHOLD:format(minimumMargin) end
+        if #list == 0 then
+            if not professionName then
+                emptyMessage = L.NO_PRIMARY_PROFESSION
+            elseif addon.char.professions[addon.char.primary] then
+                emptyMessage = L.NO_RECIPE_MATCH
+            else
+                emptyMessage = L.OPEN_PROFESSION
+            end
+        end
+    else
+        message = addon.RecommendationRule("favorites")
+        if #list == 0 then
+            if next(addon.char.favorites) then
+                emptyMessage = addon.preferences.favoriteBuyOnly and L.NO_FAVORITE_BUY_MATCH or L.NO_FAVORITE_MATCH
+            else
+                emptyMessage = L.NO_FAVORITES
+            end
+        end
+    end
+    emptyState:SetText(not supported and L.FACTION_AH_ONLY or emptyMessage or "")
+    hint:SetText(supported and message or "")
+end
+
+function addon.AttachTab()
+    if panel or not AuctionHouseFrame or not addon.db then return end
+    local tabs = LibStub and LibStub("LibAHTab-1-0", true)
+    panel = CreateFrame("Frame", nil, AuctionHouseFrame)
+    panel:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPLEFT", 12, -46)
+    panel:SetPoint("BOTTOMRIGHT", AuctionHouseFrame, "BOTTOMRIGHT", -12, 29)
+    panel:Hide()
+    local background = panel:CreateTexture(nil, "BACKGROUND")
+    background:SetAllPoints()
+    background:SetColorTexture(0.055, 0.075, 0.10, 0.98)
+    local function switch(value)
+        mode, page = value, 1
+        addon.char.lastTab = value
+        search:SetText("")
+        addon.Refresh()
+    end
+    switchRecipes = button(L.RECIPES, 10, -10, 84, function() switch("recipes") end)
+    switchFavorites = button(L.FAVORITES, 97, -10, 90, function() switch("favorites") end)
+    professionButton = button("", 194, -10, 112, addon.CycleProfession)
+    if professionButton.SetMotionScriptsWhileDisabled then
+        professionButton:SetMotionScriptsWhileDisabled(true)
+    end
+    local professionTooltip = CreateFrame("GameTooltip", "MarketcraftProfessionTooltip", panel, "GameTooltipTemplate")
+    professionTooltip:Hide()
+    local function hideProfessionTooltip()
+        professionTooltip:Hide()
+    end
+    professionButton:SetScript("OnEnter", function(self)
+        if not self.fullName then return end
+        local text = self.GetFontString and self:GetFontString()
+        local truncated = text and text.IsTruncated and text:IsTruncated()
+        if self:GetText() == self.fullName and not truncated then return end
+        professionTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        professionTooltip:AddLine(self.fullName)
+        local title = _G.MarketcraftProfessionTooltipTextLeft1
+        if title then title:SetFontObject(GameTooltipText) end
+        professionTooltip:Show()
+    end)
+    professionButton:SetScript("OnLeave", hideProfessionTooltip)
+    professionButton:SetScript("OnHide", hideProfessionTooltip)
+    search = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
+    search:SetSize(184, 24)
+    search:SetPoint("TOPLEFT", 209, -10)
+    search:SetAutoFocus(false)
+    search:SetMaxLetters(80)
+    search:SetScript("OnTextChanged", function() page = 1; addon.Refresh() end)
+    search:SetScript("OnEscapePressed", search.ClearFocus)
+    search:SetScript("OnEnterPressed", search.ClearFocus)
+    local searchLabel = label(search, "GameFontDisableSmall", 5, -7, 171)
+    searchLabel:SetText(L.SEARCH_PLACEHOLDER)
+    search:HookScript("OnTextChanged", function(self) searchLabel:SetShown(self:GetText() == "" and not self:HasFocus()) end)
+    search:SetScript("OnEditFocusGained", function() searchLabel:Hide() end)
+    search:SetScript("OnEditFocusLost", function(self) searchLabel:SetShown(self:GetText() == "") end)
+    buyOnlyCheck = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+    buyOnlyCheck:SetSize(22, 22)
+    buyOnlyCheck:SetPoint("LEFT", search, "RIGHT", 12, 0)
+    local buyOnlyLabel = label(buyOnlyCheck, "GameFontHighlightSmall", 23, -5, 100)
+    buyOnlyLabel:SetText(L.FAVORITE_BUY_SHORT)
+    buyOnlyCheck:SetScript("OnClick", function(self)
+        addon.preferences.favoriteBuyOnly = not not self:GetChecked()
+        page = 1
+        addon.Refresh()
+    end)
+    buyOnlyCheck:Hide()
+    stamp = label(panel, "GameFontHighlightSmall", 13, -45, 570)
+    local function scan(kind)
+        local warning = addon.RequestScan(kind)
+        if warning then hint:SetText(warning) end
+    end
+    scanButton = button("Scan", 0, 0, 105, function() scan("slow") end)
+    local scanTooltipLine = _G.GameTooltipTextLeft1
+    local scanTooltipFont
+    local function restoreScanTooltipFont()
+        if scanTooltipFont then
+            scanTooltipLine:SetFontObject(scanTooltipFont)
+            scanTooltipFont = nil
+        end
+    end
+    GameTooltip:HookScript("OnTooltipCleared", restoreScanTooltipFont)
+    GameTooltip:HookScript("OnHide", restoreScanTooltipFont)
+    scanButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine(L.SCAN_TOOLTIP, 1, 1, 1)
+        if scanTooltipLine and GameTooltipText then
+            scanTooltipFont = scanTooltipLine:GetFontObject()
+            scanTooltipLine:SetFontObject(GameTooltipText)
+        end
+        local at = addon.Market().at
+        local lastScan = at and addon.FormatScanTime(at, true) or L.SCAN_TOOLTIP_NONE
+        addon.TooltipHints(GameTooltip, L.LATEST_SCAN .. " - " .. lastScan)
+        GameTooltip:Show()
+    end)
+    scanButton:SetScript("OnLeave", function(self)
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
+    scanButton:SetScript("OnHide", function(self)
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
+    scanButton:ClearAllPoints()
+    scanButton:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -10, -10)
+    scanPercent = label(panel, "GameFontHighlight", 0, 0, 105, "CENTER")
+    scanPercent:ClearAllPoints()
+    scanPercent:SetPoint("TOP", scanButton, "BOTTOM", 0, -3)
+    professionButton:ClearAllPoints()
+    professionButton:SetPoint("RIGHT", scanButton, "LEFT", -8, 0)
+    addon.UpdateScanProgress()
+    local positions, sizes = {13, 263, 334, 428, 522, 609}, {244, 65, 88, 88, 81, 106}
+    local weights = {35, 10, 14, 14, 12, 15}
+    for i = 1, #positions do
+        local column = i
+        local header = CreateFrame("Button", nil, panel)
+        header:SetSize(sizes[i], 20)
+        header:SetPoint("TOPLEFT", positions[i], -74)
+        header:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight", "ADD")
+        header.columnWidth = sizes[i]
+        header.caption = label(header, "GameFontNormal", 0, -3, sizes[i])
+        header.arrow = header:CreateTexture(nil, "OVERLAY")
+        header.arrow:SetTexture("Interface/Buttons/UI-SortArrow")
+        header.arrow:SetSize(9, 8)
+        header.arrow:Hide()
+        header:SetScript("OnClick", function()
+            local state = sorting[mode]
+            if state.column == column then state.ascending = not state.ascending
+            else
+                state.column = column
+                local field = sortFields[mode][column]
+                state.ascending = field == "name" or field == "guidance"
+            end
+            page = 1
+            addon.Refresh()
+        end)
+        headers[i] = header
+    end
+    local function updateRowTooltip(row)
+        local entry = row.row
+        if not entry then return end
+        local left = row:GetLeft()
+        local cursorX = GetCursorPosition()
+        local x = left and cursorX / row:GetEffectiveScale() - left
+        local firstColumn = x and x < positions[2]
+        local region = firstColumn and "item" or "details"
+        if entry == row.tooltipEntry and region == row.tooltipRegion then return end
+        row.tooltipEntry, row.tooltipRegion = entry, region
+        GameTooltip:Hide()
+        local enabled = mode == "recipes" and addon.preferences.recipeTooltips
+            or mode == "favorites" and addon.preferences.favoriteTooltips
+        if not enabled then return end
+        if firstColumn then
+            GameTooltip:SetOwner(row, "ANCHOR_CURSOR")
+            GameTooltip:SetItemByID(entry.id)
+            GameTooltip:Show()
+        else
+            details(row)
+        end
+    end
+    local function stopRowTooltip(row)
+        row:SetScript("OnUpdate", nil)
+        row.tooltipEntry, row.tooltipRegion = nil, nil
+        if GameTooltip:IsOwned(row) then GameTooltip:Hide() end
+    end
+    for i = 1, pageSize do
+        local row = CreateFrame("Button", nil, panel)
+        row:SetPoint("TOPLEFT", 0, -firstRowTop - (i - 1) * 24)
+        row:SetPoint("RIGHT", panel, "RIGHT")
+        row:SetHeight(24)
+        local shade = row:CreateTexture(nil, "BACKGROUND")
+        shade:SetAllPoints()
+        shade:SetColorTexture(0.55, 0.72, 0.8, i % 2 == 0 and 0.075 or 0.025)
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(16, 16)
+        row.icon:SetPoint("TOPLEFT", positions[1], -4)
+        row.fields = {}
+        for j = 1, #positions do
+            local inset = j == 1 and 21 or 0
+            row.fields[j] = label(row, "GameFontHighlight", positions[j] + inset, -5, sizes[j] - inset)
+        end
+        row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        row:SetScript("OnClick", function(self, mouse)
+            local entry = self.row
+            if not entry then return end
+            if mouse == "RightButton" then
+                if IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown() then
+                    if entry.recipe then
+                        hint:SetText(addon.AddRecipeShoppingList(entry.recipe, entry.recipeID))
+                    else
+                        addon.QueueTradeSearch(entry.id)
+                    end
+                end
+                return
+            end
+            if IsAltKeyDown() then addon.OpenPricedHistory(entry.id)
+            elseif IsShiftKeyDown() then
+                local message = addon.SearchItem(entry.id)
+                if message then hint:SetText(message) end
+            elseif entry.recipeID and not InCombatLockdown() and C_TradeSkillUI.OpenRecipe then
+                C_TradeSkillUI.OpenRecipe(entry.recipeID)
+            end
+        end)
+        row:SetScript("OnEnter", function(self)
+            updateRowTooltip(self)
+            self:SetScript("OnUpdate", updateRowTooltip)
+        end)
+        row:SetScript("OnLeave", stopRowTooltip)
+        row:SetScript("OnHide", stopRowTooltip)
+        rows[i] = row
+    end
+    previous = button("<", 13, -360, 28, function() page = page - 1; addon.Refresh() end)
+    following = button(">", 98, -360, 28, function() page = page + 1; addon.Refresh() end)
+    pageLabel = label(panel, "GameFontHighlightSmall", 42, -366, 55, "CENTER")
+    hint = label(panel, "GameFontHighlightSmall", 142, -366, 550)
+    emptyState = label(panel, "GameFontHighlight", 0, 0, 620, "CENTER")
+    emptyState:ClearAllPoints()
+    emptyState:SetPoint("CENTER", panel, "CENTER")
+    local function layout()
+        local width, height = panel:GetWidth(), panel:GetHeight()
+        if width <= 56 or height <= 0 then return end
+        local columnSpace = math.floor(width) - 56
+        local x, remaining = 13, columnSpace
+        local sortedColumn = sorting[mode].column
+        for i, header in ipairs(headers) do
+            local columnWidth = i == #headers and remaining or math.floor(columnSpace * weights[i] / 100)
+            positions[i], sizes[i] = x, columnWidth
+            x, remaining = x + columnWidth + 6, remaining - columnWidth
+            header:ClearAllPoints()
+            header:SetPoint("TOPLEFT", positions[i], -74)
+            header:SetWidth(columnWidth)
+            header.columnWidth = columnWidth
+            header.caption:SetWidth(columnWidth - (i == sortedColumn and 13 or 0))
+        end
+        local footer = height - 31
+        local rowHeight = math.max(14, math.min(24, math.floor((footer - firstRowTop - 2) / pageSize)))
+        for i, row in ipairs(rows) do
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", 0, -firstRowTop - (i - 1) * rowHeight)
+            row:SetPoint("RIGHT", panel, "RIGHT")
+            row:SetHeight(rowHeight)
+            row.icon:ClearAllPoints()
+            row.icon:SetPoint("LEFT", row, "LEFT", positions[1], 0)
+            for j, field in ipairs(row.fields) do
+                field:ClearAllPoints()
+                local inset = j == 1 and 21 or 0
+                field:SetWidth(sizes[j] - inset)
+                field:SetPoint("TOPLEFT", positions[j] + inset,
+                    -math.max(1, math.floor((rowHeight - 13) / 2)))
+            end
+        end
+        local footerWidgets = {{previous, 13, 0}, {following, 98, 0}, {pageLabel, 42, -6}, {hint, 142, -6}}
+        for _, entry in ipairs(footerWidgets) do
+            entry[1]:ClearAllPoints()
+            entry[1]:SetPoint("TOPLEFT", entry[2], -footer + entry[3])
+        end
+    end
+    panel:SetScript("OnSizeChanged", layout)
+    panel:SetScript("OnShow", function()
+        local preferred = addon.preferences.startTab
+        if preferred == "last" then preferred = addon.char.lastTab end
+        preferred = preferred == "favorites" and "favorites" or "recipes"
+        addon.char.lastTab = preferred
+        if mode ~= preferred then
+            mode, page = preferred, 1
+            search:SetText("")
+        end
+        layout()
+        if addon.SyncFavorites then addon.SyncFavorites() end
+        addon.Refresh()
+        C_Timer.After(0, function()
+            if panel:IsVisible() then addon.Refresh() end
+        end)
+    end)
+    if tabs then
+        tabs:CreateTab("MarketcraftAnalysis", panel, "MC", "Marketcraft · MC")
+        return
+    end
+    fallbackTab = CreateFrame("Button", nil, AuctionHouseFrame, "UIPanelButtonTemplate")
+    fallbackTab:SetSize(48, 23)
+    fallbackTab:SetPoint("BOTTOMLEFT", AuctionHouseFrame, "TOPLEFT", 12, 0)
+    fallbackTab:SetText("MC")
+    fallbackTab:SetScript("OnClick", function() panel:SetShown(not panel:IsShown()) end)
+    AuctionHouseFrame:HookScript("OnHide", function() panel:Hide() end)
+end
+
+function addon.OpenFallbackTab()
+    if fallbackTab then panel:Show() end
+end
+
+

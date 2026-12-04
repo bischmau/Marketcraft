@@ -1,0 +1,147 @@
+Marketcraft 2.0.162 · Erweiterung für Auctionator
+World of Warcraft: Forever 1.60.1
+
+INSTALLATION
+- Preisaktualisierung und Scan benötigen Auctionator für WoW: Forever. Fehlt
+  Auctionator, lässt sich die MC-Ansicht über die Schaltfläche am AH öffnen. Die
+  Integration ist gegen die Scan-Schnittstelle von Auctionator 357 geprüft.
+- Ersetze den alten Marketcraft-Ordner durch den Ordner aus diesem ZIP.
+  Der Pfad lautet _forever_/Interface/AddOns/Marketcraft/Marketcraft.toc.
+- Starte WoW neu. Führe einen Vollscan über Auctionator aus. Marketcraft
+  hört auf abgeschlossene direkte und schrittweise Auctionator-Vollscans. Es sendet keine AH-Anfragen.
+- Öffne einmal das Herstellungsfenster deines Hauptberufs. Wenn du mehrere
+  Herstellungsberufe erfasst hast, wechsle im AH-Reiter „MC“ über den Berufsnamen
+  oder mit /mc beruf. Die Auswahl wird pro Charakter gespeichert.
+
+PREISVERLAUF
+Alt+LMB auf einen Gegenstand in den Taschen, in Blizzards AH-Trefferliste
+oder im Reiter „MC“ öffnet den Graphen. Shift+LMB auf das Item-Icon
+im Preisverlauf startet bei geöffnetem AH die Suche nach diesem Gegenstand.
+Das Verlaufsfenster bleibt dabei geöffnet. Auch /mc <Item-ID oder Link> geht.
+Unter 1 Gold wird auf ganze Kupfer gerundet, ab 1 Gold auf ganze Silber.
+Die 7-Tage-Kerzen zeigen den ersten und letzten gewichteten Scanwert eines Tags
+sowie das Tief und Hoch der beobachteten Sofortkaufpreise. Die 14-Tage-Linie
+zeigt den gleitenden Median der letzten bis zu sieben Tagestiefs. Ab drei Preistagen ist ein Median verfügbar. Die Punkte markieren die einzelnen Tagestiefs. Bei Gruppenminima ist das
+tatsächliche Angebotshoch und der Angebotsdurchschnitt unbekannt. Orange
+Kerzen zeigen die Spanne der gemessenen Scan-Mindestpreise. Ältere Werte
+ohne solche Messpunkte erscheinen als Punkte. Das Fenster zeigt den
+Durchschnitt der zuletzt gemessenen Tagesminima in beiden Ansichten mit Anzahl der erfassten Tage sowie die Stückzahl im jüngsten Vollscan.
+Das Raster zeigt Preisstufen und die Zeitachse. In der 7-Tage-Ansicht
+stehen darunter die abgekürzten Wochentage. Unter dem Preisdiagramm zeigt eine
+Linie die Stückzahl je Tag auf einer eigenen Skala. Tage ohne Messwert bleiben als Lücken sichtbar.
+Die Titelzeile kennzeichnet die Preisquelle. Eine frische AH-Einzelsuche
+hat Vorrang. Sonst nutzt MC Auctionator als führende Preisquelle, sofern
+dessen Preis nach Vergleich der Scan-Tage mindestens ebenso aktuell ist.
+Für Auctionator-Preise steht nur der Tag der letzten Erfassung zur Verfügung.
+MC liest diese Daten direkt aus Auctionator, ohne sie zu kopieren.
+Die Händlerlinie erscheint standardmäßig bei bis zu 10 % über dem Händlerwert.
+Symbole im Preisverlauf zeigen bekannte Verwendungen als Rezeptmaterial,
+bei Klassenzaubern, in Handelsverträgen und Handelskisten sowie bei Abgaben
+am Dunkelmond-Jahrmarkt. Der Rezept-Tooltip zeigt bis zu zehn Produkte nach
+AH-Stückpreis sortiert. Die übrigen Symbole zeigen die benötigten Mengen.
+Für eine Kaufempfehlung im Verlauf vergleicht MC den jüngsten Scanpreis
+mit dem Median aus bis zu 14 verfügbaren Tagestiefs vor dem Preistag. Der Vollscan-Rhythmus bestimmt den Zielwert für den Hinweis auf fehlende Preisdaten. Dazu zählen
+auch importierte Auctionator-Tage.
+Der Scan darf höchstens 24 Stunden alt sein. Mindestens drei frühere
+Tageswerte sind nötig. Der Preis-Tooltip zeigt Median und Abweichung
+für den jeweils betrachteten Tag.
+Der Tooltip über der Mengenlinie zeigt Wochentag und Datum, Stückzahl mit
+verfügbarer Scan-Uhrzeit sowie die prozentuale Änderung zum Vortag.
+Beim Überfahren eines Tages im Preisdiagramm siehst du den ersten und letzten Scanwert,
+Tagestief, Tageshoch und den stückzahlgewichteten Tagesdurchschnitt. Bei langsamen Scans ist dieser eine Schätzung aus den Gruppenmindestpreisen. Uhrzeiten stehen, sofern gespeichert, in Wiener Ortszeit dabei (MEZ/MESZ). Die Historie beginnt
+mit den Auctionator-Vollscans nach Installation dieser Erweiterung.
+
+AH-REITER MC
+Über Icon und Name erscheint der WoW-Gegenstandstooltip. Die übrigen
+Spalten zeigen die MC-Details. Ein Klick auf einen Spaltenkopf sortiert die Liste. Ein weiterer Klick
+kehrt die Reihenfolge um. Fehlende Werte stehen am Ende.
+„Scan“ startet den langsamen, schrittweisen Scan in Auctionator. Daneben
+steht der von Auctionator gemeldete Fortschritt. Rezepte erscheinen erst
+mit mindestens 1 Silber Gewinn unter Charakterstufe 40 und mindestens 5 Silber
+ab Stufe 40, jeweils nach Materialkosten und AH-Provision.
+LMB öffnet das Rezept im Berufsfenster. Shift+LMB startet die
+AH-Suche nach dem Produkt. Alt+LMB öffnet den Verlauf. Alt+RMB
+legt die Materialien für eine Herstellung in einer Auctionator-Einkaufsliste zum Rezept ab.
+„Rezepte“ und „Favoriten“ zeigen je 13 Einträge pro Seite. Rohe Leder-Handelswaren können als
+Händlergeschäft erscheinen. Dafür wird der Sofortkauf eines tatsächlich
+erfassten ganzen Stapels mit dessen Händlerwert verglichen. Dazu ist ein
+direkter Auctionator-Scan mit Einzelangeboten nötig. Bei Herstellungsrezepten erscheinen nur Einträge, deren
+Sofortkaufpreis über dem Händlerwert liegt und die Gewinngrenze überschreiten. Die Tabelle zeigt
+Materialkosten, AH-Stückpreis des Produkts, angebotene Stückzahl, Provision
+und Gewinn pro Herstellung. Mit der passenden Auctionator-Version nutzt MC
+deren Rezeptkalkulation und Preise. Im Berufsfenster zählen die ausgewählten
+Reagenzien. Die automatische Provision folgt Auctionator. Individuelle
+Provisionsvorgaben und die Kautionsreserve können den Gewinn verändern.
+Stückzahlen stammen aus Scans oder Einzelsuchen und können Gebotsangebote enthalten.
+
+„Favoriten“ übernimmt Blizzard-AH-Favoriten aus den verfügbaren Markt- und
+Suchdaten. Öffne bei fehlenden Favoriten einmal Blizzards Favoritensuche.
+Die Favoriten nutzen dieselbe Empfehlung wie der Preisverlauf. Der Referenzwert
+ist der Median aus bis zu 14 verfügbaren Tagestiefs vor dem Preistag.
+Das AddOn führt keinen Kauf aus.
+
+Die Preise stammen aus dem jüngsten abgeschlossenen Auctionator-Vollscan.
+Der Reiter zeigt den Zeitpunkt an. Vor der ersten Übernahme können die
+Rezeptpreise aus Auctionators bestehendem Preisspeicher angezeigt werden.
+Diesen gespeicherten Preisen fehlen Angebotsmengen und ein eigener Verlauf.
+Schrittweise Browse-Scans liefern Angebotsgruppen mit Mindestpreisen.
+Materialkosten und Verlaufswerte daraus sind entsprechend Näherungen. Die Reichweite und Vollständigkeit
+richten sich nach den vom Client an Auctionator gelieferten Daten.
+
+Prüfstatus: Scan-Übernahme, Preisstaffeln, Gewinnberechnung, Favoriten-Logik,
+AH-Reiter und beide Chart-Modi wurden offline mit simulierten Schnittstellen
+getestet. Der Test im laufenden Forever-Client steht noch aus.
+
+
+Die Oberflächensprache folgt dem WoW-Client (Deutsch oder Englisch).
+
+ENGLISH QUICK START
+Install and enable Auctionator for WoW: Forever, then copy the Marketcraft
+folder into _forever_/Interface/AddOns/. Open the Auction House and select MC.
+Open your crafting profession window once to load its recipes. Run a full
+Auctionator scan to update prices. Alt+LMB on an item to open its price history.
+The AddOn uses German in a German client and English in other clients.
+
+
+HANDELSKISTEN UND VERTRÄGE
+Handelskisten zeigen die günstigste berechenbare Fülloption mit Gesamtkosten und bei
+fehlenden Preisen die Anzahl der vergleichbaren Optionen.
+Alt+RMB bei geöffnetem AH sucht die Vertragswaren oder die günstigste
+Füllung der Handelskiste. Ohne Preisvergleich sucht Auctionator alle Fülloptionen.
+Verträge zeigen die Preise der benötigten Waren und die bekannte Abgabezone.
+Preise aus Gruppenminima oder dem Auctionator-Preisspeicher sind Schätzungen.
+Die Abgabezone erscheint, wenn eine bestätigte Zone hinterlegt ist.
+
+Datenquellen für TradeData.lua
+- Kistenoptionen, Item-IDs und Karten-IDs aus den WoW-Forever-Spieldaten:
+  https://everlookdb.com/data.html
+- Vertragsgegenstände aus Efficient Games, EG Link, Build 1.60.1.71139
+  (CC BY 4.0). Auszug aus quests.enUS.json, reduziert auf IDs und Stückzahlen:
+  https://github.com/JIVESCORP/eg-link-output-wowf
+  https://creativecommons.org/licenses/by/4.0/
+- Abgabeorte als Karten-IDs aus Everfor, abgeleitet aus den Abgabepositionen:
+  https://everfor.gg/quests/data/
+Die vier Verträge für Kzixx verwenden die in den Questdaten bestätigte Zone Dämmerwald (https://db.icy-veins.com/wow-forever/quests/94241).
+
+MC behält den heutigen Tag und die 29 vorherigen Kalendertage. Für die Kaufempfehlung bleibt der Standard-Rückblick bei 20 Kalendertagen. Auctionators Speicher wird dabei nicht geändert.
+
+EINSTELLUNGEN
+Optionen → AddOns → Marketcraft öffnet die Hilfe. Die Unterseiten Allgemein,
+Rezepte, Favoriten, Preisverlauf und Diagrammfarben lassen sich einzeln auf
+Standard zurücksetzen. Die Sprache wird nach /reload angewendet. Wird eine
+Kautionsreserve ausgewählt, ist der Gewinn nur verfügbar, wenn der Client den
+Kautionsbetrag für das Produkt berechnen kann. Die Standardeinstellung rechnet
+ohne Kaution. Die Anzeige des Archivs und seine Nutzung für Kaufempfehlungen lassen sich getrennt einstellen.
+Ein leerer manueller Mindestgewinn nutzt die automatische Level-Schwelle.
+
+Datenquellen für die Gegenstandsverwendungen
+- Rezept- und Zauberreagenzien aus dem EverlookDB-Export des WoW-Forever-Clients
+  (Build 1.60.1.71139): https://everlookdb.com/data.html
+- Abgaben beim Dunkelmond-Jahrmarkt, WoW Forever:
+  https://azeroth.wiki/forever/currencies/darkmoon-tickets
+
+Datenquellen für die Gegenstandsverwendungen
+- Rezept- und Zauberreagenzien aus dem EverlookDB-Export des WoW-Forever-Clients
+  (Build 1.60.1.71139): https://everlookdb.com/data.html
+- Abgaben beim Dunkelmond-Jahrmarkt, WoW Forever:
+  https://azeroth.wiki/forever/currencies/darkmoon-tickets

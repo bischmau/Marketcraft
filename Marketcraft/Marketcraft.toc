@@ -1,0 +1,27 @@
+## Interface: 16001
+## Title: Marketcraft
+## Title-deDE: Marketcraft
+## Notes: A trading GUI for the WoW Auction House. An extension for Auctionator.
+## Notes-deDE: Eine Handelsoberfläche für das WoW-Auktionshaus. Eine Erweiterung für Auctionator.
+## Version: 2.1.0
+## Category: Auctions
+## Category-enUS: Auctions
+## Category-deDE: Auktionen
+## OptionalDeps: Auctionator
+## IconTexture: Interface\AddOns\Marketcraft\Icon
+## SavedVariables: MarketcraftDB
+
+Preferences.lua
+Locale.lua
+Data.lua
+Prices.lua
+AuctionatorHistory.lua
+TradeData.lua
+ItemUseData.lua
+ItemUses.lua
+TradeTooltips.lua
+History.lua
+Panel.lua
+Settings.lua
+Integration.lua
+
