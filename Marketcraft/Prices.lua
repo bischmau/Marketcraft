@@ -75,18 +75,6 @@ function addon.History(id, days, market)
     return result
 end
 
-function addon.MinimumAverage(points)
-    local count, sum = 0, 0
-    for _, point in ipairs(points) do
-        if point.minClose then
-            count = count + 1
-            sum = sum + point.minClose
-        end
-    end
-    if count == 0 then return end
-    return sum / count, count
-end
-
 local function packedHistory(points)
     local packed = {}
     for _, point in ipairs(points) do
@@ -679,6 +667,20 @@ function addon.RollingLowMedians(points)
         end
     end
     return medians
+end
+
+function addon.RollingLowSMA(points, period)
+    local averages, lows = {}, {}
+    local total = 0
+    for _, point in ipairs(points) do
+        if addon.Positive(point.low) then
+            lows[#lows + 1] = point.low
+            total = total + point.low
+            if #lows > period then total = total - table.remove(lows, 1) end
+            if #lows == period then averages[point.day] = total / period end
+        end
+    end
+    return averages
 end
 
 local function comparisonTarget()

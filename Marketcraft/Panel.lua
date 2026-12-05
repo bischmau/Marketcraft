@@ -395,7 +395,7 @@ local function details(button)
         end
     end
     local coverage = row.target and row.days < row.target and L.HISTORY_MEDIAN_DAYS:format(row.days, row.target)
-    addon.TooltipHints(GameTooltip, coverage, L.ROW_CLICK_HINT, row.recipe and L.RECIPE_SHOPPING_CLICK)
+    addon.TooltipHints(GameTooltip, coverage, row.recipe and L.RECIPE_SHOPPING_CLICK)
     GameTooltip:Show()
 end
 
@@ -635,13 +635,16 @@ function addon.AttachTab()
         end)
         headers[i] = header
     end
-    local function updateRowTooltip(row)
-        local entry = row.row
-        if not entry then return end
+    local function isFirstColumn(row)
         local left = row:GetLeft()
         local cursorX = GetCursorPosition()
         local x = left and cursorX / row:GetEffectiveScale() - left
-        local firstColumn = x and x < positions[2]
+        return x and x >= positions[1] and x < positions[2]
+    end
+    local function updateRowTooltip(row)
+        local entry = row.row
+        if not entry then return end
+        local firstColumn = isFirstColumn(row)
         local region = firstColumn and "item" or "details"
         if entry == row.tooltipEntry and region == row.tooltipRegion then return end
         row.tooltipEntry, row.tooltipRegion = entry, region
@@ -692,11 +695,15 @@ function addon.AttachTab()
                 end
                 return
             end
+            local firstColumn = isFirstColumn(self)
+            local plainClick = not IsControlKeyDown()
             if IsAltKeyDown() then addon.OpenPricedHistory(entry.id)
-            elseif IsShiftKeyDown() then
+            elseif IsShiftKeyDown() or (plainClick and firstColumn and mode == "favorites") then
                 local message = addon.SearchItem(entry.id)
                 if message then hint:SetText(message) end
-            elseif entry.recipeID and not InCombatLockdown() and C_TradeSkillUI.OpenRecipe then
+            elseif plainClick and not firstColumn then
+                addon.OpenPricedHistory(entry.id)
+            elseif firstColumn and entry.recipeID and not InCombatLockdown() and C_TradeSkillUI.OpenRecipe then
                 C_TradeSkillUI.OpenRecipe(entry.recipeID)
             end
         end)
