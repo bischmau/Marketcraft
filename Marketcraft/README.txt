@@ -21,7 +21,7 @@ Das Verlaufsfenster bleibt dabei geöffnet. Auch /mc <Item-ID oder Link> geht.
 Unter 1 Gold wird auf ganze Kupfer gerundet, ab 1 Gold auf ganze Silber.
 Die 7-Tage-Kerzen zeigen den ersten und letzten gewichteten Scanwert eines Tags
 sowie das Tief und Hoch der beobachteten Sofortkaufpreise. Die 14-Tage-Linie
-zeigt den gleitenden Median der letzten bis zu sieben Tagestiefs. Ab drei Preistagen ist ein Median verfügbar. Die Punkte markieren die einzelnen Tagestiefs. Bei Gruppenminima ist das
+zeigt den einfachen gleitenden Durchschnitt (SMA) der jüngsten Tagestiefs. Standard sind sieben Werte. Zeitraum und Linienfarbe lassen sich unter Diagrammstil ändern. Die Punkte markieren die einzelnen Tagestiefs. Bei Gruppenminima ist das
 tatsächliche Angebotshoch und der Angebotsdurchschnitt unbekannt. Orange
 Kerzen zeigen die Spanne der gemessenen Scan-Mindestpreise. Ältere Werte
 ohne solche Messpunkte erscheinen als Punkte. Das Fenster zeigt den

@@ -19,12 +19,16 @@ local function section(english, german)
 end
 
 local function settingsPages()
+local smaPeriods = {}
+for period = 2, 14 do smaPeriods[#smaPeriods + 1] = {period, tostring(period)} end
 local alertPlaceholders = tr("Placeholders: %item%, %price%, %target%, %direction%",
     "Platzhalter: %item%, %price%, %target%, %direction%")
 return {
     {title = "Marketcraft",
         intro = tr("A trading GUI for the WoW Auction House. Track prices, spot deals, and check if your next craft is worth the materials. The stock market, but with more leather.",
             "Eine Handelsoberfläche für das WoW-Auktionshaus. Verfolge Preise, finde Schnäppchen und prüfe, ob sich die Herstellung lohnt. Börse mit etwas mehr Leder."),
+        disclaimer = tr("Marketcraft was developed with AI assistance from OpenAI Codex. All formulas and calculations are provided without guarantee of accuracy.",
+            "Marketcraft wurde mit KI-Unterstützung durch OpenAI Codex entwickelt. Alle Formeln und Berechnungen sind ohne Gewähr."),
         info = {
             {tr("Chat commands", "Chatbefehle"), bullets = true,
                 tr("/mc — open the MC tab", "/mc — MC-Reiter öffnen"),
@@ -45,10 +49,12 @@ return {
                 tr("Competition is high if at least 5 units and at least 10% of all buyout units share the lowest price. This measures competition, not sales.",
                     "Die Konkurrenz gilt als hoch, wenn mindestens 5 Stück und mindestens 10 % aller Sofortkauf-Stück zum günstigsten Preis angeboten werden. Die Einschätzung misst Konkurrenz, keine Verkäufe.")},
             {tr("Chart and medians", "Diagramm und Mediane"),
-                tr("The footer shows the median of the daily lows in the selected view. Hover for the average of the last scan minimum per day.",
-                    "Die Fußzeile zeigt den Median der Tagestiefs im gewählten Zeitraum. Beim Drüberfahren siehst du den Durchschnitt der letzten Scan-Mindestpreise pro Tag."),
-                tr("The 14-day line shows the rolling median of up to seven available daily lows, including the plotted day.",
-                    "Die 14-Tage-Linie zeigt den gleitenden Median aus bis zu sieben verfügbaren Tagestiefs einschließlich des dargestellten Tages."),
+                tr("The footer shows the median of the daily lows in the selected view.",
+                    "Die Fußzeile zeigt den Median der Tagestiefs im gewählten Zeitraum."),
+                tr("The 14-day line shows the simple moving average (SMA) of the latest daily lows. Each new value replaces the oldest. The default uses seven lows.",
+                    "Die 14-Tage-Linie zeigt den einfachen gleitenden Durchschnitt (SMA) der jüngsten Tagestiefs. Jeder neue Wert ersetzt den ältesten. Standard sind sieben Werte."),
+                tr("Missing days stay blank. The SMA needs the full number of lows set under Chart Style. Buy recommendations use the median.",
+                    "Tage ohne Daten bleiben leer. Der SMA braucht so viele Tagestiefs, wie unter Diagrammstil eingestellt sind. Kaufempfehlungen verwenden den Median."),
                 tr("Blue points come from the Auctionator archive. Hover over a day to see its rolling median when available.",
                     "Blaue Punkte stammen aus dem Auctionator-Archiv. Beim Drüberfahren über einen Tag siehst du seinen gleitenden Median, sofern vorhanden."),
                 tr("Daily average: weighted by quantities. Grouped scans give an estimate.", "Tagesdurchschnitt: nach Stückzahl gewichtet. Gruppenscans liefern eine Schätzung."),
@@ -84,6 +90,20 @@ return {
             choice("12h", "12-hour (AM/PM)", "12 Stunden (AM/PM)"),
         }),
     },
+    {title = "Tooltips",
+        note = tr("Price times and averages appear when recorded.", "Uhrzeiten und Durchschnitte erscheinen, wenn Daten vorliegen."),
+        section("Items", "Gegenstände"),
+        option("itemHistoryHint", "Show price history shortcut", "Mauskürzel für den Preisverlauf anzeigen", "flag"),
+        section("Recipes and favorites", "Rezepte und Favoriten"),
+        option("recipeTooltips", "Show on recipes", "Bei Rezepten anzeigen", "flag"),
+        option("professionQuote", "Show prices in profession window", "Preise im Berufsfenster anzeigen", "flag"),
+        option("favoriteTooltips", "Show on favorites", "Bei Favoriten anzeigen", "flag"),
+        section("Price history", "Preisverlauf"),
+        option("historyTooltips", "Show in price history", "Im Preisverlauf anzeigen", "flag"),
+        option("firstScan", "Show first scan", "Ersten Scan anzeigen", "flag"),
+        option("priceTimes", "Show price times", "Uhrzeiten zu Preisen anzeigen", "flag"),
+        option("dailyAverage", "Show daily average", "Tagesdurchschnitt anzeigen", "flag"),
+    },
     {title = L.RECIPES,
         note = tr("−1 uses Auctionator’s cut for recipes when available. Reserving a deposit covers one failed listing.",
             "−1 übernimmt für Rezepte die Auctionator-Provision, sofern verfügbar. Die Kautionsreserve deckt eine erfolglose Auktion ab."),
@@ -102,20 +122,14 @@ return {
         section("Professions", "Berufe"),
         option("secondary", "Include learned secondary professions", "Gelernte Nebenberufe berücksichtigen", "flag"),
         option("gathering", "Include learned gathering professions", "Gelernte Sammelberufe berücksichtigen", "flag"),
-        section("Display", "Anzeige"),
-        option("recipeTooltips", "Show recipe tooltips", "Rezept-Tooltips anzeigen", "flag"),
-        option("professionQuote", "Show prices in profession window", "Preise im Berufsfenster anzeigen", "flag"),
     },
     {title = L.FAVORITES,
         note = tr("Between the two thresholds, the recommendation is Fair.", "Zwischen beiden Schwellen gilt Normalpreis."),
         section("Recommendation", "Empfehlung"),
         option("favoriteBuy", "Buy at or below (%)", "Kaufen bis einschließlich (%)", "number", -100, 0),
         option("favoriteWait", "Wait above (%)", "Warten über (%)", "number", 0, 1000),
-        section("Display", "Anzeige"),
-        option("favoriteTooltips", "Show favorite tooltips", "Favoriten-Tooltips anzeigen", "flag"),
     },
     {title = tr("Price history", "Preisverlauf"),
-        note = tr("Price times and averages appear when recorded.", "Uhrzeiten und Durchschnitte erscheinen, wenn Daten vorliegen."),
         section("Buy recommendation", "Kaufempfehlung"),
         option("showHistoryBuyRecommendation", "Show buy recommendation", "Kaufempfehlung anzeigen", "flag"),
         option("comparisonPeriod", "Median period (incl. Favorites)", "Median-Zeitraum (inkl. Favoriten)", "dropdown", {
@@ -140,11 +154,6 @@ return {
         section("Auctionator archive", "Auctionator-Archiv"),
         option("showArchive", "Show archive in chart", "Archiv im Diagramm anzeigen", "flag"),
         option("useArchiveForRecommendations", "Use archive for recommendations", "Archiv für Empfehlungen nutzen", "flag"),
-        section("Tooltips", "Tooltips"),
-        option("historyTooltips", "Show history tooltips", "Verlaufs-Tooltips anzeigen", "flag"),
-        option("firstScan", "Show first scan in tooltip", "Ersten Scan im Tooltip anzeigen", "flag"),
-        option("priceTimes", "Show price times in tooltip", "Preis-Uhrzeiten im Tooltip anzeigen", "flag"),
-        option("dailyAverage", "Show daily average in tooltip", "Tagesdurchschnitt im Tooltip anzeigen", "flag"),
         section("Item use icons", "Verwendungssymbole"),
         option("showRecipeUses", L.ITEM_USE_RECIPES, L.ITEM_USE_RECIPES, "flag"),
         option("showSpellUses", L.ITEM_USE_SPELLS, L.ITEM_USE_SPELLS, "flag"),
@@ -164,9 +173,10 @@ return {
         option("wickDetailed", "Detailed scan wicks", "Dochte der Angebotsdaten", "color"),
         option("wickClipped", "Clipped wick marks", "Markierung gekürzter Dochte", "color"),
         option("wickRatio", "Clip extreme wicks above (%)", "Extreme Dochte kürzen ab (%)", "number", 116, 10000),
-        section("Median line", "Medianlinie"),
-        option("averagePoint", "Median line color", "Farbe der Medianlinie", "color"),
-        option("medianLineWidth", "Median line width (px)", "Stärke der Medianlinie (px)", "number", 0.5, 6),
+        section("SMA line", "SMA-Linie"),
+        option("smaPeriod", "SMA period (daily lows)", "SMA-Zeitraum (Tagestiefs)", "dropdown", smaPeriods),
+        option("averagePoint", "SMA line color", "Farbe der SMA-Linie", "color"),
+        option("medianLineWidth", "SMA line width (px)", "Stärke der SMA-Linie (px)", "number", 0.5, 6),
         section("Price points", "Preispunkte"),
         option("archivePoint", "Archive price point color", "Farbe der Archiv-Preispunkte", "color"),
         option("pricePointSize", "Price point size (px)", "Größe der Preispunkte (px)", "number", 1, 12),
@@ -194,6 +204,13 @@ local function text(parent, value, font, x, y, width)
     line:SetJustifyH("LEFT")
     line:SetText(value)
     return line
+end
+
+local function settingsDivider(parent, y)
+    local divider = parent:CreateTexture(nil, "ARTWORK")
+    divider:SetSize(420, 1)
+    divider:SetPoint("TOPLEFT", 19, y)
+    divider:SetColorTexture(0.52, 0.46, 0.34, 0.35)
 end
 
 local function command(parent, caption, width, x, y)
@@ -372,14 +389,19 @@ local function makePage(definition)
             end
             y = y - 10
         end
+        if definition.disclaimer then
+            y = y - 12
+            settingsDivider(panel, y)
+            text(panel, tr("Disclaimer", "Haftungshinweis"), "GameFontNormal", 19, y - 11, 420)
+            local body = text(panel, definition.disclaimer, "GameFontHighlightSmall", 19, y - 30, 420)
+            body:SetTextColor(0.73, 0.73, 0.73)
+            y = y - 30 - body:GetStringHeight()
+        end
     else
         if definition.note then
             local note = text(panel, definition.note, "GameFontHighlightSmall", 19, y, 420)
             y = y - note:GetStringHeight() - 13
-            local divider = panel:CreateTexture(nil, "ARTWORK")
-            divider:SetSize(420, 1)
-            divider:SetPoint("TOPLEFT", 19, y)
-            divider:SetColorTexture(0.52, 0.46, 0.34, 0.35)
+            settingsDivider(panel, y)
             y = y - 16
         end
         local controls = {}
@@ -417,20 +439,103 @@ local function makePage(definition)
     return canvas
 end
 
+local function searchText(value)
+    return value:lower():gsub("Ä", "ä"):gsub("Ö", "ö"):gsub("Ü", "ü"):gsub("ẞ", "ß")
+end
+
+local function makeSearchPage(pages, title)
+    local canvas = CreateFrame("Frame")
+    text(canvas, title, "GameFontNormalLarge", 19, -20, 410)
+    local note = text(canvas, tr("Enter a setting or category.", "Einstellung oder Kategorie eingeben."),
+        "GameFontHighlightSmall", 19, -58, 420)
+    local dividerY = -58 - note:GetStringHeight() - 13
+    settingsDivider(canvas, dividerY)
+    local searchY = dividerY - 16
+
+    local search = CreateFrame("EditBox", nil, canvas, "SearchBoxTemplate")
+    search:SetPoint("TOPLEFT", 19, searchY)
+    search:SetSize(275, 24)
+    search:SetAutoFocus(false)
+    search:SetMaxLetters(80)
+
+    local scroll = CreateFrame("ScrollFrame", nil, canvas, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 0, searchY - 35)
+    scroll:SetPoint("BOTTOMRIGHT", -26, 0)
+    local panel = CreateFrame("Frame", nil, scroll)
+    panel:SetWidth(465)
+    scroll:SetScrollChild(panel)
+
+    local status = text(panel, "", "GameFontHighlight", 19, -4, 420)
+    status:SetText(tr("No matching settings.", "Keine passenden Einstellungen."))
+    local results = {}
+    for _, page in ipairs(pages) do
+        local heading = ""
+        for _, spec in ipairs(page) do
+            if spec.heading then
+                heading = spec.heading
+            elseif spec.key or spec.action then
+                local row = CreateFrame("Frame", nil, panel)
+                row:SetSize(465, 49)
+                text(row, page.title .. " / " .. heading, "GameFontNormalSmall", 19, -2, 420)
+                local sync
+                if spec.action then
+                    command(row, spec.label, 144, 19, -18):SetScript("OnClick", spec.action)
+                else
+                    sync = makeControl(row, spec, -18)
+                end
+                local keywords = {page.title, heading, spec.label}
+                if spec.kind == "dropdown" then
+                    for _, item in ipairs(spec.a) do keywords[#keywords + 1] = item[2] end
+                end
+                results[#results + 1] = {row = row, sync = sync, keywords = searchText(table.concat(keywords, " "))}
+            end
+        end
+    end
+
+    local function refresh()
+        local query = strtrim(searchText(search:GetText()))
+        local y = 0
+        for _, result in ipairs(results) do
+            local matches = query ~= ""
+            for word in query:gmatch("%S+") do
+                if not result.keywords:find(word, 1, true) then
+                    matches = false
+                    break
+                end
+            end
+            if matches then
+                result.row:ClearAllPoints()
+                result.row:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -y)
+                if result.sync then result.sync() end
+                y = y + 49
+            end
+            result.row:SetShown(matches)
+        end
+        status:SetShown(query ~= "" and y == 0)
+        panel:SetHeight(math.max(y + 8, 30))
+        scroll:SetVerticalScroll(0)
+    end
+
+    search:HookScript("OnTextChanged", refresh)
+    canvas:SetScript("OnShow", refresh)
+    refresh()
+    return canvas
+end
+
 function addon.RegisterSettings()
     if not Settings or not Settings.RegisterCanvasLayoutCategory
         or not Settings.RegisterCanvasLayoutSubcategory then return end
     prefs = addon.preferences
     de = L.NORMAL_PRICE == "Normalpreis"
-    local parent
-    for _, def in ipairs(settingsPages()) do
-        local canvas = makePage(def)
-        if not parent then
-            parent = Settings.RegisterCanvasLayoutCategory(canvas, "Marketcraft")
-            Settings.RegisterAddOnCategory(parent)
-        else
-            local child = Settings.RegisterCanvasLayoutSubcategory(parent, canvas, def.title)
-            Settings.RegisterAddOnCategory(child)
-        end
+    local pages = settingsPages()
+    local parent = Settings.RegisterCanvasLayoutCategory(makePage(pages[1]), "Marketcraft")
+    Settings.RegisterAddOnCategory(parent)
+    for index = 2, #pages do
+        local def = pages[index]
+        local child = Settings.RegisterCanvasLayoutSubcategory(parent, makePage(def), def.title)
+        Settings.RegisterAddOnCategory(child)
     end
+    local searchTitle = tr("Search", "Suche")
+    local search = Settings.RegisterCanvasLayoutSubcategory(parent, makeSearchPage(pages, searchTitle), searchTitle)
+    Settings.RegisterAddOnCategory(search)
 end

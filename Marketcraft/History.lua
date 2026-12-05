@@ -71,6 +71,10 @@ local itemIcon = itemButton:CreateTexture(nil, "ARTWORK")
 itemIcon:SetAllPoints()
 local title = label("GameFontNormalLarge", 53, -18, 580)
 title:SetWordWrap(false)
+local itemNameHover = CreateFrame("Button", nil, frame)
+itemNameHover:SetPoint("TOPLEFT", title, "TOPLEFT")
+local itemNameMeasure = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+itemNameMeasure:Hide()
 local scanPriceText = label("GameFontNormal", 0, 0, 320)
 scanPriceText:ClearAllPoints()
 scanPriceText:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -40, -18)
@@ -149,28 +153,10 @@ local summary = label("GameFontHighlight", 18, -371, 632)
 summary:SetWordWrap(false)
 summary:SetJustifyH("LEFT")
 local medianFooter = CreateFrame("Frame", nil, frame)
-medianFooter:EnableMouse(true)
 medianFooter:Hide()
 local medianFooterText = medianFooter:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 medianFooterText:SetPoint("LEFT")
 medianFooterText:SetWordWrap(false)
-local function showMedianFooterTooltip(self)
-    if not addon.preferences.historyTooltips then return end
-    GameTooltip:SetOwner(self, "ANCHOR_TOP")
-    GameTooltip:AddLine(L.HISTORY_WINDOW_MEDIAN)
-    GameTooltip:AddLine(L.HISTORY_WINDOW_MEDIAN_HELP, 1, 1, 1, true)
-    if self.average then
-        addon.TooltipValue(GameTooltip, L.HISTORY_SCAN_AVERAGE, addon.WholeMoney(self.average))
-        addon.TooltipHint(GameTooltip, L.HISTORY_AVERAGE_COVERAGE:format(self.averageDays, days))
-    end
-    GameTooltip:Show()
-end
-medianFooter:SetScript("OnEnter", showMedianFooterTooltip)
-local function hideMedianFooterTooltip(self)
-    if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
-end
-medianFooter:SetScript("OnLeave", hideMedianFooterTooltip)
-medianFooter:SetScript("OnHide", hideMedianFooterTooltip)
 local legend = label("GameFontHighlight", 252, -70, 340)
 legend:SetWordWrap(false)
 local highText = label("GameFontHighlight", 17, -102, 125)
@@ -250,7 +236,7 @@ local function showRecommendationTooltip(self)
         if recommendation.period then addon.TooltipValue(GameTooltip, L.HISTORY_MEDIAN_PERIOD, recommendation.period) end
         addon.TooltipValue(GameTooltip, L.DEVIATION, recommendation.deviation)
         if recommendation.count < recommendation.target then
-            addon.TooltipHint(GameTooltip, L.HISTORY_MEDIAN_DAYS:format(recommendation.count, recommendation.target))
+            addon.TooltipHints(GameTooltip, L.HISTORY_MEDIAN_DAYS:format(recommendation.count, recommendation.target))
         end
     end
     GameTooltip:Show()
@@ -262,22 +248,29 @@ recommendationHover:SetScript("OnHide", function(self)
     if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
 end)
 
-itemButton:SetScript("OnEnter", function(self)
+local function showHistoryItemTooltip(self)
     if not addon.preferences.historyTooltips then return end
     if not item then return end
     GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
     GameTooltip:SetItemByID(item)
     GameTooltip:Show()
-end)
-itemButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
-itemButton:SetScript("OnHide", function(self)
+end
+local function hideHistoryItemTooltip(self)
     if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
-end)
-itemButton:SetScript("OnClick", function(_, mouse)
-    if mouse ~= "LeftButton" or not IsShiftKeyDown() or not item then return end
+end
+local function searchHistoryItem(_, mouse)
+    if mouse ~= "LeftButton" or not item then return end
+    if not IsShiftKeyDown() and (not addon.auctionOpen or IsAltKeyDown() or IsControlKeyDown()) then return end
     local message = addon.SearchItem(item)
     if message then print("Marketcraft: " .. message) end
-end)
+end
+for _, target in ipairs({itemButton, itemNameHover}) do
+    target.marketcraftHideHistoryHint = true
+    target:SetScript("OnEnter", showHistoryItemTooltip)
+    target:SetScript("OnLeave", hideHistoryItemTooltip)
+    target:SetScript("OnHide", hideHistoryItemTooltip)
+    target:SetScript("OnClick", searchHistoryItem)
+end
 local function timed(label, at, day)
     if not at then return label end
     local localTime = at + addon.ViennaOffset(at)
@@ -297,10 +290,15 @@ local function graphColor(texture, key, alpha)
     texture:SetColorTexture(rgb[1], rgb[2], rgb[3], alpha)
 end
 
-local function addRollingMedianTooltip(cell)
-    if cell.rollingMedian then
+local function addRollingPriceTooltip(cell)
+    if cell.rollingMedian or cell.rollingSMA then
         GameTooltip:AddLine(" ")
+    end
+    if cell.rollingMedian then
         addon.TooltipValue(GameTooltip, L.HISTORY_ROLLING_MEDIAN, addon.WholeMoney(cell.rollingMedian))
+    end
+    if cell.rollingSMA then
+        addon.TooltipValue(GameTooltip, ("SMA (%d)"):format(addon.preferences.smaPeriod), addon.WholeMoney(cell.rollingSMA))
     end
 end
 
@@ -355,7 +353,7 @@ for i = 1, LONG_RANGE do
             GameTooltip:AddLine(L.ARCHIVE_DAY, 0.58, 0.68, 0.84)
             addon.TooltipValue(GameTooltip, L.DAILY_LOW, addon.WholeMoney(point.low))
             addon.TooltipValue(GameTooltip, L.DAILY_HIGH, addon.WholeMoney(point.minHigh))
-            addRollingMedianTooltip(self)
+            addRollingPriceTooltip(self)
             addon.TooltipHints(GameTooltip, wickHint)
             GameTooltip:Show()
             return
@@ -378,7 +376,7 @@ for i = 1, LONG_RANGE do
         if preferences.dailyAverage and point.weight and point.weight > 0 then
             addPrice(detailed and L.DAILY_AVG or L.EST_DAILY_AVG, point.sum / point.weight)
         end
-        addRollingMedianTooltip(self)
+        addRollingPriceTooltip(self)
         addon.TooltipHints(GameTooltip, wickHint)
         GameTooltip:Show()
     end)
@@ -546,10 +544,13 @@ function addon.RefreshHistory()
     local leftHeaderWidth = scanPrice and 565 - math.min(320, scanPriceText:GetStringWidth()) or 580
     title:SetWidth(leftHeaderWidth)
     itemIcon:SetTexture(addon.ItemIcon(item))
+    local name = addon.ShortItemName(item)
+    itemNameMeasure:SetText(name)
     local red, green, blue = addon.QualityColor(item)
     title:SetText(("|cff%02x%02x%02x%s|r %s"):format(
         math.floor(red * 255 + 0.5), math.floor(green * 255 + 0.5),
-        math.floor(blue * 255 + 0.5), addon.ShortItemName(item), L.HISTORY_TITLE))
+        math.floor(blue * 255 + 0.5), name, L.HISTORY_TITLE))
+    itemNameHover:SetSize(math.min(leftHeaderWidth, itemNameMeasure:GetStringWidth()), title:GetStringHeight())
     for _, cell in ipairs(slots) do
         cell:Hide()
         cell.line:Hide()
@@ -570,7 +571,7 @@ function addon.RefreshHistory()
     for _, guide in ipairs(priceGuides) do guide:Hide() end
     for _, guide in ipairs(dateGuides) do guide:Hide() end
     for _, text in ipairs(dateLabels) do text:Hide() end
-    legend:SetText(days == 7 and L.CANDLE_LEGEND or L.LINE_LEGEND)
+    legend:SetText(days == 7 and L.CANDLE_LEGEND or L.LINE_LEGEND:format(addon.preferences.smaPeriod))
     if not latest then
         medianFooter:Hide()
         summary:SetWidth(370)
@@ -589,26 +590,25 @@ function addon.RefreshHistory()
     elseif available then
         scanSummary = L.LISTED_PREFIX .. addon.FormatQuantity(available)
     end
-    local average, averageDays = addon.MinimumAverage(points)
     local windowMedian, firstVisibleDay, lastVisibleDay = addon.HistoryWindowMedian(points)
     summary:SetWidth(632)
     summary:SetText(scanSummary)
-    if windowMedian or average then
+    if windowMedian then
         local prefix = scanSummary ~= "" and "·    " or ""
-        local period = windowMedian and (" (" .. addon.FormatMedianPeriod(firstVisibleDay, lastVisibleDay) .. ")") or ""
+        local period = " (" .. addon.FormatMedianPeriod(firstVisibleDay, lastVisibleDay) .. ")"
         medianFooterText:SetText(prefix .. L.HISTORY_WINDOW_MEDIAN .. ": " .. addon.WholeMoney(windowMedian) .. period)
         medianFooter:ClearAllPoints()
         medianFooter:SetPoint("TOPLEFT", frame, "TOPLEFT", 18 + summary:GetStringWidth() + (prefix ~= "" and 9 or 0), -371)
         medianFooter:SetSize(medianFooterText:GetStringWidth(), 15)
-        medianFooter.average, medianFooter.averageDays = average, averageDays
         medianFooter:Show()
-        if GameTooltip:IsOwned(medianFooter) then showMedianFooterTooltip(medianFooter) end
     else
         medianFooter:Hide()
     end
     help:SetText("")
     local round = addon.DisplayCopper
-    local rollingMedians = days ~= 7 and addon.RollingLowMedians(addon.VisibleHistory(item, 20)) or nil
+    local lineHistory = days ~= 7 and addon.VisibleHistory(item, 30)
+    local rollingMedians = lineHistory and addon.RollingLowMedians(addon.VisibleHistory(item, 20))
+    local rollingSMAs = lineHistory and addon.RollingLowSMA(lineHistory, addon.preferences.smaPeriod)
     local low, high, maxQuantity = math.huge, 0, 0
     local secondHigh, bodyHigh = 0, 0
     local candleHighs = {}
@@ -627,9 +627,9 @@ function addon.RefreshHistory()
             high = math.max(high, peak)
         else
             local value = round(point.low)
-            local median = rollingMedians[point.day]
-            local lineValue = median and round(median) or value
-            low, high = math.min(low, value, lineValue), math.max(high, value, lineValue)
+            local sma = rollingSMAs[point.day]
+            local smaValue = sma and round(sma) or value
+            low, high = math.min(low, value, smaValue), math.max(high, value, smaValue)
         end
     end
     local referenceHigh = math.max(secondHigh, bodyHigh)
@@ -709,6 +709,7 @@ function addon.RefreshHistory()
         local x = plotLeft + (days - 1 - (today - point.day)) * width
         cell.point = point
         cell.rollingMedian = rollingMedians and rollingMedians[point.day]
+        cell.rollingSMA = rollingSMAs and rollingSMAs[point.day]
         cell:ClearAllPoints()
         cell:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", x, quantityBottom)
         cell:SetSize(width, 176 + priceInset)
@@ -739,9 +740,8 @@ function addon.RefreshHistory()
             cell.wick:Hide()
             graphColor(cell.body, point.archived and "archivePoint" or "candleMinimum", 1)
             place(cell.body, (width - priceSize) / 2, priceInset + y(point.low) - priceSize / 2, priceSize, priceSize)
-            local median = cell.rollingMedian
-            if median then
-                local mid, plotY = x + width * 0.5, priceBottom + y(median)
+            if cell.rollingSMA then
+                local mid, plotY = x + width * 0.5, priceBottom + y(cell.rollingSMA)
                 if lastPriceDay == point.day - 1 then
                     cell.line:SetThickness(prefs.medianLineWidth)
                     cell.lineEdge:SetThickness(prefs.medianLineWidth + 0.7)
@@ -838,7 +838,6 @@ alertButton:SetScript("OnEnter", function(self)
         local direction = rule.direction == "below" and L.PRICE_ALERT_BELOW or L.PRICE_ALERT_ABOVE
         local money = GetMoneyString or addon.Money
         addon.TooltipValue(GameTooltip, direction, money(rule.target))
-        addon.TooltipHint(GameTooltip, L.PRICE_ALERT_RIGHT_CLICK)
     end
     GameTooltip:Show()
 end)
@@ -866,7 +865,6 @@ alertNotice:SetScript("OnEnter", function(self)
     GameTooltip:AddLine(notice.below and L.PRICE_ALERT_TRIGGER_BELOW or L.PRICE_ALERT_TRIGGER_ABOVE, 1, 1, 1, true)
     addon.TooltipValue(GameTooltip, L.PRICE_ALERT_FOUND_PRICE, money(math.floor(notice.price + 0.5)))
     addon.TooltipValue(GameTooltip, L.PRICE_ALERT_TARGET_PRICE, money(notice.target))
-    addon.TooltipHints(GameTooltip, L.PRICE_ALERT_ACKNOWLEDGE)
     GameTooltip:Show()
 end)
 alertNotice:SetScript("OnLeave", hideAlertTooltip)

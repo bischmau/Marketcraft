@@ -117,8 +117,7 @@ local function addTradeLines(tooltip, id, data)
     else
         showWrit(tooltip, writ, estimated)
     end
-    if coverage then addon.TooltipHint(tooltip, coverage) end
-    addon.TooltipHint(tooltip, L.TRADE_SEARCH_HINT)
+    addon.TooltipHints(tooltip, coverage, L.TRADE_SEARCH_HINT)
 end
 
 local explicitItem
@@ -146,7 +145,15 @@ local function onItem(tooltip, data)
             id = tonumber(link:match("item:(%d+)"))
         end
     end
-    if not id or not (addon.tradeCrates[id] or addon.tradeWrits[id]) then return end
+    if not id then return end
+    if not (addon.tradeCrates[id] or addon.tradeWrits[id]) then
+        local owner = tooltip:GetOwner()
+        if tooltip == GameTooltip and addon.preferences.itemHistoryHint
+            and not (owner and owner.marketcraftHideHistoryHint) and addon.Positive(addon.LatestPrice(id)) then
+            addon.TooltipHints(tooltip, L.ROW_CLICK_HINT)
+        end
+        return
+    end
     if tooltip == GameTooltip then
         if addon.WatchTradeBagItem then addon.WatchTradeBagItem(tooltip) end
         if addon.WatchTradeAuctionItem then addon.WatchTradeAuctionItem(tooltip, id) end
