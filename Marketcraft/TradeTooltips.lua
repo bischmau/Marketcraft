@@ -105,6 +105,18 @@ local function showWrit(tooltip, writ, estimated)
     if zone then addon.TooltipValue(tooltip, L.TRADE_TURN_IN, zone) end
 end
 
+local function priceAlertHint(id)
+    if not addon.preferences.itemPriceAlertHint then return end
+    local active = addon.PriceAlert(id) ~= nil
+    local bell = "|T" .. addon.priceAlertBellTexture .. ":13:13|t"
+    if addon.PriceAlertNotice(id) then
+        local marker = "|cffffb347!|r"
+        if not active then return L.PRICE_ALERT_TRIGGERED, marker end
+        return L.PRICE_ALERT_TRIGGERED, bell .. " " .. marker
+    end
+    if active then return L.PRICE_ALERT_ACTIVE, bell end
+end
+
 local function addTradeLines(tooltip, id, data)
     local crate = addon.tradeCrates[id]
     local writ = addon.tradeWrits[id]
@@ -117,8 +129,45 @@ local function addTradeLines(tooltip, id, data)
     else
         showWrit(tooltip, writ, estimated)
     end
-    addon.TooltipHints(tooltip, coverage, L.TRADE_SEARCH_HINT)
+    addon.TooltipHints(tooltip, coverage, priceAlertHint(id), L.TRADE_SEARCH_HINT)
 end
+
+local auctionTooltipHooked
+
+function addon.HookAuctionMaterialTooltip()
+    local prices = Auctionator and Auctionator.Tooltip
+    if auctionTooltipHooked or not prices or not prices.AddAuctionTip then return end
+    auctionTooltipHooked = true
+    hooksecurefunc(prices, "AddAuctionTip", function(tooltip, auctionPrice, countString, cannotAuction)
+        if not addon.db or not addon.preferences.itemCraftingCosts
+            or (tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip)
+            or cannotAuction or not addon.Positive(auctionPrice) then return end
+        local config = Auctionator.Config
+        if not config or not config.Get(config.Options.AUCTION_TOOLTIPS) then return end
+        local _, link = tooltip:GetItem()
+        if type(link) ~= "string" or (issecretvalue and issecretvalue(link)) then return end
+        local id = tonumber(link:match("item:(%d+)"))
+        if not id then return end
+        -- Recipe-item tooltips can include a second tooltip for the resulting item.
+        local primary = tooltip.GetPrimaryTooltipData and tooltip:GetPrimaryTooltipData()
+        local primaryID = primary and addon.Positive(primary.id)
+        if primaryID and primaryID ~= id then return end
+        local tooltipName = tooltip:GetName()
+        local heading = tooltipName and _G[tooltipName .. "TextLeft1"]
+        local title = heading and heading:GetText()
+        local itemName = C_Item.GetItemNameByID(id)
+        if title and not (issecretvalue and issecretvalue(title)) and itemName and title ~= itemName then return end
+        local quantity = addon.Positive(tonumber(countString:match(" x(%d+)"))) or 1
+        local cost, tradeQuantity = addon.ItemCraftingCost(id, quantity)
+        if cost then
+            if tradeQuantity then countString = Auctionator.Utilities.CreateCountString(tradeQuantity) end
+            local money = Auctionator.Utilities.CreatePaddedMoneyString(math.floor(cost + 0.5))
+            tooltip:AddDoubleLine(L.CRAFT_COMPARE_TOTAL .. countString, WHITE_FONT_COLOR:WrapTextInColorCode(money))
+        end
+    end)
+end
+
+addon.HookAuctionMaterialTooltip()
 
 local explicitItem
 
@@ -148,9 +197,16 @@ local function onItem(tooltip, data)
     if not id then return end
     if not (addon.tradeCrates[id] or addon.tradeWrits[id]) then
         local owner = tooltip:GetOwner()
-        if tooltip == GameTooltip and addon.preferences.itemHistoryHint
-            and not (owner and owner.marketcraftHideHistoryHint) and addon.Positive(addon.LatestPrice(id)) then
-            addon.TooltipHints(tooltip, L.ROW_CLICK_HINT)
+        local historyHint = tooltip == GameTooltip and addon.preferences.itemHistoryHint
+            and not (owner and owner.marketcraftHideHistoryHint)
+            and addon.HasPriceHistory and addon.HasPriceHistory(id)
+            and L.ROW_CLICK_HINT
+        local alertHint, alertBadge = priceAlertHint(id)
+        if alertBadge then
+            tooltip:AddLine(" ")
+            tooltip:AddDoubleLine(historyHint or alertHint, alertBadge, 0.75, 0.75, 0.75, 1, 1, 1)
+        else
+            addon.TooltipHints(tooltip, alertHint, historyHint)
         end
         return
     end

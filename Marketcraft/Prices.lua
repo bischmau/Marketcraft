@@ -1,5 +1,6 @@
 local _, addon = ...
 local L = addon.L
+addon.priceAlertHistoryLimit = 5
 local DAY = 86400
 local LIVE_QUOTE_AGE = 900
 local MAX_TIERS = 24
@@ -17,6 +18,28 @@ end
 
 local lastPrunedDay
 
+function addon.ExcludedPriceDays(id)
+    local excluded = addon.Market().excludedPriceDays
+    return excluded and excluded[id]
+end
+
+function addon.SetPriceDayExcluded(market, id, date, excluded)
+    market.excludedPriceDays = market.excludedPriceDays or {}
+    local days = market.excludedPriceDays[id] or {}
+    days[date] = excluded and true or nil
+    market.excludedPriceDays[id] = next(days) and days or nil
+end
+
+function addon.PriceAnalysisHistory(id, points)
+    local excluded = addon.ExcludedPriceDays(id)
+    if not excluded then return points end
+    local included = {}
+    for _, point in ipairs(points) do
+        if not excluded[point.day] then included[#included + 1] = point end
+    end
+    return included
+end
+
 local function trimHistory(series, cutoff)
     return (series:gsub("(%d+)(,[^;]*;)", function(date, rest)
         return tonumber(date) >= cutoff and date .. rest or ""
@@ -29,6 +52,12 @@ function addon.PrunePriceHistory()
     lastPrunedDay = today
     local cutoff = today - HISTORY_DAYS + 1
     for _, market in pairs(addon.db.markets) do
+        for id, excluded in pairs(market.excludedPriceDays or {}) do
+            for date in pairs(excluded) do
+                if date < cutoff then excluded[date] = nil end
+            end
+            if not next(excluded) then market.excludedPriceDays[id] = nil end
+        end
         for id, row in pairs(market.items) do
             if row[1] < cutoff * DAY then
                 market.items[id] = nil
@@ -96,8 +125,30 @@ local function isLeather(id)
     return class == tradegoods and subclass == 6 -- Leather trade goods, not leather armor.
 end
 
+function addon.ScanItemCount(market)
+    local count = 0
+    for _, row in pairs(market.items) do
+        if row[1] == market.at then count = count + 1 end
+    end
+    return count
+end
+
+local function saveScanComparison(market, at, count, previousCount, rejected)
+    local previous = market.scanComparison
+    if previous and previous.at > at then return end
+    local difference = math.abs(count - previousCount)
+    market.scanComparison = {at = at, count = count, previous = previousCount, rejected = rejected,
+        significant = rejected or (difference >= 100 and difference * 5 >= previousCount and previousCount > 0)}
+end
+
 local function looksIncomplete(count, previousCount)
     return previousCount >= 500 and count * 5 < previousCount
+end
+
+local function acceptedScanMedian(counts)
+    if not counts or #counts < 3 then return end
+    local a, b, c = counts[1], counts[2], counts[3]
+    return a + b + c - math.min(a, b, c) - math.max(a, b, c)
 end
 
 function addon.RecoverScanBaseline()
@@ -161,18 +212,82 @@ function addon.FormatPriceAlertText(template, id, notice)
     return (template:gsub("%%(%a+)%%", values))
 end
 
+local chatIndentMeasure
+function addon.ChatIndent(prefix, extraSpaces)
+    local path, size, flags = DEFAULT_CHAT_FRAME:GetFont()
+    if not path or not size then return "" end
+    if not chatIndentMeasure then
+        chatIndentMeasure = DEFAULT_CHAT_FRAME:CreateFontString(nil, "OVERLAY")
+        chatIndentMeasure:Hide()
+    end
+    chatIndentMeasure:SetFont(path, size, flags)
+    chatIndentMeasure:SetText(prefix .. "|")
+    local prefixWidth = chatIndentMeasure:GetStringWidth()
+    chatIndentMeasure:SetText("|")
+    local markerWidth = chatIndentMeasure:GetStringWidth()
+    chatIndentMeasure:SetText(" |")
+    local spaceWidth = chatIndentMeasure:GetStringWidth() - markerWidth
+    if spaceWidth <= 0 then return "" end
+    -- The chat frame already offsets continuation lines.
+    local continuationIndent = 14 / DEFAULT_CHAT_FRAME:GetEffectiveScale()
+    local indent = math.max(0, math.floor((prefixWidth - markerWidth - continuationIndent) / spaceWidth + 0.5))
+    return string.rep(" ", indent + (extraSpaces or 0))
+end
+
+local function indentPriceAlert(template, test)
+    local itemStart = template:find("%itemname%", 1, true)
+    local lineBreak = template:find("\n", 1, true)
+    if not itemStart or not lineBreak or itemStart >= lineBreak then return template end
+    local prefix = template:sub(1, itemStart - 1)
+    if test then prefix = L.PRICE_ALERT_TEST_FORMAT:format(prefix) end
+    local priceLine = template:sub(lineBreak + 1):gsub("^ +", "")
+    return template:sub(1, lineBreak) .. addon.ChatIndent(prefix, 2) .. priceLine
+end
+
 function addon.NotifyPriceAlert(id, notice)
     if addon.ShowPriceAlertMessage then addon.ShowPriceAlertMessage(id, notice) end
     if addon.preferences.priceAlertChat then
         local template = addon.preferences.priceAlertChatText
-        if template == "" then template = notice.below and L.PRICE_ALERT_HIT_BELOW or L.PRICE_ALERT_HIT_ABOVE end
+        if template == "" then
+            template = notice.below and L.PRICE_ALERT_HIT_BELOW or L.PRICE_ALERT_HIT_ABOVE
+            template = indentPriceAlert(template, notice.test)
+            template = template:gsub("^([^:]+:)", addon.chatAlertColor .. "%1|r", 1)
+        end
         local message = addon.FormatPriceAlertText(template, id, notice)
-        print(notice.test and L.PRICE_ALERT_TEST_CHAT:format(message) or message)
+        if notice.test then message = "|cff9a9a9a" .. L.PRICE_ALERT_TEST_FORMAT:format("|r" .. message) end
+        addon.ChatMessage(message)
     end
 end
 
-local function checkPriceAlert(id, price, house, at, search)
-    local rule = addon.PriceAlert(id)
+function addon.NotifyPendingPriceAlerts()
+    for id, notice in pairs(addon.char and addon.char.priceAlertNotices or {}) do
+        if notice.pendingLogin then
+            notice.pendingLogin = nil
+            addon.NotifyPriceAlert(id, notice)
+        end
+    end
+end
+
+local function priceAlertHistory(owner)
+    if not owner.priceAlertHistoryByItem then
+        local byItem = {}
+        for _, entry in ipairs(owner.priceAlertHistory or {}) do
+            local entries = byItem[entry.id] or {}
+            byItem[entry.id] = entries
+            entries[#entries + 1] = entry
+        end
+        owner.priceAlertHistoryByItem = byItem
+        owner.priceAlertHistory = nil
+    end
+    return owner.priceAlertHistoryByItem
+end
+
+function addon.RecentPriceAlerts(id)
+    return priceAlertHistory(addon.char)[id] or {}
+end
+
+local function checkPriceAlert(owner, id, price, house, at, search)
+    local rule = owner and owner.priceAlerts and owner.priceAlerts[id]
     if not rule or not addon.Positive(price) then return end
     local state = rule.states[house]
     if state and (state.at > at or (state.at == at and state.search and not search)) then return end
@@ -181,10 +296,31 @@ local function checkPriceAlert(id, price, house, at, search)
     rule.states[house] = {at = at, search = search, matched = matched}
     if not matched or (state and state.matched) then return end
     local notice = {price = price, target = rule.target, below = below, house = house}
-    addon.char.priceAlertNotices = addon.char.priceAlertNotices or {}
-    addon.char.priceAlertNotices[id] = notice
-    if addon.UpdatePriceAlertNotice then addon.UpdatePriceAlertNotice(id) end
-    addon.NotifyPriceAlert(id, notice)
+    owner.priceAlertNotices = owner.priceAlertNotices or {}
+    owner.priceAlertNotices[id] = notice
+    local byItem = priceAlertHistory(owner)
+    local history = byItem[id] or {}
+    byItem[id] = history
+    table.insert(history, 1, {id = id, at = at, price = price, target = rule.target, below = below})
+    history[addon.priceAlertHistoryLimit + 1] = nil
+    if addon.preferences.priceAlertResetOnTrigger then owner.priceAlerts[id] = nil end
+    if owner == addon.char then
+        if addon.UpdatePriceAlertNotice then addon.UpdatePriceAlertNotice(id) end
+        addon.NotifyPriceAlert(id, notice)
+    else
+        notice.pendingLogin = true
+    end
+end
+
+local function checkScanAlerts(snapshot, house, at)
+    for _, owner in pairs(addon.db.characters) do
+        if owner == addon.char or (owner.alertRealm == addon.regionRealm and owner.alertFaction == house) then
+            for id in pairs(owner.priceAlerts or {}) do
+                local stats = snapshot[id]
+                if stats then checkPriceAlert(owner, id, stats.low, house, at, false) end
+            end
+        end
+    end
 end
 
 function addon.ImportScan(rows, house, browse)
@@ -235,12 +371,8 @@ function addon.ImportScan(rows, house, browse)
                 if previous[1] == market.at then previousCount = previousCount + 1 end
                 if previous[1] >= (currentDay - HISTORY_DAYS + 1) * DAY then items[id] = previous end
             end
-            ordered = {ids = {}, items = items}
+            ordered = {ids = {}, items = items, previousCount = previousCount, previousAt = market.at}
             for id in pairs(counts) do ordered.ids[#ordered.ids + 1] = id end
-            if browse and looksIncomplete(#ordered.ids, previousCount) then
-                print(L.PARTIAL_SCAN:format(addon.FormatQuantity(#ordered.ids), addon.FormatQuantity(previousCount)))
-                return
-            end
             commitIndex = 1
         end
 
@@ -292,6 +424,25 @@ function addon.ImportScan(rows, house, browse)
         commitIndex = limit + 1
         if commitIndex <= #ordered.ids then C_Timer.After(0, step); return end
         if not market.at or market.at < at then
+            local previousCount = ordered.previousAt == market.at and ordered.previousCount or addon.ScanItemCount(market)
+            local count = #ordered.ids
+            local accepted = market.acceptedScanCounts
+            local median = acceptedScanMedian(accepted)
+            local incomplete = median and count * 5 < median * 3
+                or not median and browse and looksIncomplete(count, previousCount)
+            if incomplete then
+                saveScanComparison(market, at, count, previousCount, true)
+                addon.ChatMessage(L.PARTIAL_SCAN:format(addon.FormatQuantity(count),
+                    addon.FormatQuantity(median or previousCount)), "MC -")
+                return
+            end
+            if not accepted then
+                accepted = previousCount > 0 and {previousCount} or {}
+                market.acceptedScanCounts = accepted
+            end
+            accepted[#accepted + 1] = count
+            if #accepted > 3 then table.remove(accepted, 1) end
+            saveScanComparison(market, at, count, previousCount, false)
             market.items, market.at, market.browse = ordered.items, at, browse == true
             local scanDays = market.scanDays or {}
             market.scanDays = scanDays
@@ -302,10 +453,7 @@ function addon.ImportScan(rows, house, browse)
             for id, quote in pairs(searchQuotes[market] or {}) do
                 if quote.at <= at then searchQuotes[market][id] = nil end
             end
-            for id in pairs(addon.char and addon.char.priceAlerts or {}) do
-                local stats = snapshot[id]
-                if stats then checkPriceAlert(id, stats.low, house, at, false) end
-            end
+            checkScanAlerts(snapshot, house, at)
             addon.DiscoverFavorites()
             addon.Refresh()
         end
@@ -320,7 +468,7 @@ function addon.RecordSearchQuote(id, price, quantity, tiers)
     searchQuotes[market] = quotes
     local at = GetServerTime()
     quotes[id] = {price = price, quantity = quantity, tiers = tiers, at = at}
-    checkPriceAlert(id, price, addon.lastHouse or addon.playerHouse or "Neutral", at, true)
+    checkPriceAlert(addon.char, id, price, addon.lastHouse or addon.playerHouse or "Neutral", at, true)
 end
 
 function addon.ScanQuote(id)
@@ -435,28 +583,43 @@ function addon.VendorMaterialPrice(id)
     end
 end
 
-function addon.MaterialCost(recipe)
+local function bagCount(id)
+    local getItemCount = C_Item.GetItemCount or GetItemCount
+    return getItemCount and (addon.Positive(getItemCount(id, false)) or 0) or 0
+end
+
+function addon.MaterialCost(recipe, useBagMaterials, fullScanOnly)
     if recipe.complex then return end
     local total, estimated = 0, false
-    for item, amount in pairs(recipe.ingredients) do
-        local price, available, tiers, _, source = addon.LatestPrice(item)
-        local vendorPrice = addon.VendorMaterialPrice(item)
-        if vendorPrice then
-            total = total + vendorPrice * amount
-        elseif source == "auctionator" or (source == "search" and not tiers) then
-            if not price or (available and available < amount) then return end
-            total = total + price * amount
-            estimated = true
-        else
-            if not available or available < amount then return end
-            local remaining = amount
-            for price, quantity in (tiers or ""):gmatch("([%d.]+),(%d+);") do
-                local take = math.min(remaining, tonumber(quantity))
-                total = total + tonumber(price) * take
-                remaining = remaining - take
-                if remaining == 0 then break end
+    for item, required in pairs(recipe.ingredients) do
+        local amount = useBagMaterials and math.max(0, required - bagCount(item)) or required
+        if amount > 0 then
+            local price, available, tiers, source, vendorPrice
+            if fullScanOnly then
+                price, available, tiers = addon.ScanQuote(item)
+                vendorPrice = addon.VendorBuyPrice(item)
+                if price and vendorPrice then vendorPrice = math.min(price, vendorPrice) end
+            else
+                price, available, tiers, _, source = addon.LatestPrice(item)
+                vendorPrice = addon.VendorMaterialPrice(item)
             end
-            if remaining > 0 then return end
+            if vendorPrice then
+                total = total + vendorPrice * amount
+            elseif source == "auctionator" or (source == "search" and not tiers) then
+                if not price or (available and available < amount) then return end
+                total = total + price * amount
+                estimated = true
+            else
+                if not available or available < amount then return end
+                local remaining = amount
+                for price, quantity in (tiers or ""):gmatch("([%d.]+),(%d+);") do
+                    local take = math.min(remaining, tonumber(quantity))
+                    total = total + tonumber(price) * take
+                    remaining = remaining - take
+                    if remaining == 0 then break end
+                end
+                if remaining > 0 then return end
+            end
         end
     end
     return total, estimated
@@ -484,9 +647,8 @@ function addon.SaleAssessment(id)
         total = total + units
         if tier == lowestTier then cheapest = cheapest + units end
     end
-    local status = cheapest >= 5 and cheapest * 10 >= total and "SALE_WAIT" or "SALE_LIST"
     local net = price - addon.AuctionCut(price)
-    return {price = price, cheapest = cheapest, total = total, net = net, at = at}, status, expiresAt
+    return {price = price, cheapest = cheapest, total = total, net = net, at = at}, nil, expiresAt
 end
 
 local function recipeDeposit(id, quantity)
@@ -522,13 +684,24 @@ local function recipeDeposit(id, quantity)
     end
 end
 
-local function factionCraftCost(schematic, transaction)
+local function factionCraftCost(schematic, transaction, useBagMaterials)
     local total = 0
+    local stock = useBagMaterials and {}
+    local function owned(id)
+        if not stock then return 0 end
+        if stock[id] == nil then stock[id] = bagCount(id) end
+        return stock[id]
+    end
+    local function consume(id, quantity)
+        local used = math.min(quantity, owned(id))
+        if stock then stock[id] = stock[id] - used end
+        return quantity - used
+    end
     for index, slot in ipairs(schematic.reagentSlotSchematics) do
         local allocations = transaction:GetAllocations(index)
         local remaining = slot.reagentType == Enum.CraftingReagentType.Basic
             and math.max(0, slot.quantityRequired - (allocations and allocations:Accumulate() or 0)) or 0
-        local lowest
+        local lowest, selectedID
         for _, reagent in ipairs(slot.reagents) do
             local id = reagent.itemID
             if id then
@@ -537,15 +710,23 @@ local function factionCraftCost(schematic, transaction)
                 local auction = addon.LatestPrice(id)
                 local price = vendor and auction and math.min(vendor, auction) or vendor or auction
                 if allocation and allocation:GetQuantity() > 0 then
-                    if not price then return end
-                    total = total + price * allocation:GetQuantity()
+                    local missing = consume(id, allocation:GetQuantity())
+                    if missing > 0 then
+                        if not price then return end
+                        total = total + price * missing
+                    end
                 end
-                if remaining > 0 and price and (not lowest or price < lowest) then lowest = price end
+                if remaining > 0 then
+                    local missing = math.max(0, remaining - owned(id))
+                    local cost = missing == 0 and 0 or price and price * missing
+                    if cost and (not lowest or cost < lowest) then lowest, selectedID = cost, id end
+                end
             end
         end
         if remaining > 0 then
             if not lowest then return end
-            total = total + remaining * lowest
+            consume(selectedID, remaining)
+            total = total + lowest
         end
     end
     return total
@@ -566,8 +747,9 @@ local function auctionatorRecipeQuote(recipe, recipeID, form)
     if not transaction then return end
 
     local cost
-    if addon.AuctionatorUsesSharedMarketCache() then
-        cost = factionCraftCost(schematic, transaction)
+    local useBagMaterials = addon.preferences.useBagMaterials
+    if addon.AuctionatorUsesSharedMarketCache() or useBagMaterials then
+        cost = factionCraftCost(schematic, transaction, useBagMaterials)
     else
         cost = calculate(schematic, transaction)
     end
@@ -577,7 +759,9 @@ local function auctionatorRecipeQuote(recipe, recipeID, form)
     local link
     if info and info.isEnchantingRecipe then
         local vellumID = Auctionator.Constants.EnchantingVellumID
-        if vellumID then cost = cost + (api.GetVendorPriceByItemID("Marketcraft", vellumID) or 0) end
+        if vellumID and (not useBagMaterials or bagCount(vellumID) == 0) then
+            cost = cost + (api.GetVendorPriceByItemID("Marketcraft", vellumID) or 0)
+        end
     else
         local reagents = transaction:CreateCraftingReagentInfoTbl()
         local allocationGUID = transaction:GetAllocationItemGUID()
@@ -609,7 +793,7 @@ function addon.RecipeQuote(recipe, recipeID, form)
     local ok, cost, link, yield = pcall(auctionatorRecipeQuote, recipe, recipeID, form)
     local usesAuctionator = ok and type(cost) == "number"
     if not usesAuctionator then
-        cost, yield = addon.MaterialCost(recipe), recipe.yield
+        cost, yield = addon.MaterialCost(recipe, addon.preferences.useBagMaterials), recipe.yield
     end
     local price = addon.LatestPrice(recipe.output, usesAuctionator and link or nil)
     local gross = price and price * yield
@@ -630,11 +814,27 @@ function addon.RecipeQuote(recipe, recipeID, form)
         vendor = vendor, deposit = deposit, yield = yield}
 end
 
-function addon.PriceRecommendation(ratio, context)
-    local buy, wait = addon.RecommendationBounds(context)
+function addon.PriceRecommendation(ratio)
+    local buy, wait = addon.RecommendationBounds()
     if ratio <= 1 + buy / 100 then return L.BUY end
     if ratio <= 1 + wait / 100 then return L.NORMAL_PRICE end
     return L.WAIT
+end
+
+function addon.FormatPriceDeviation(delta)
+    local buy, wait = addon.RecommendationBounds()
+    local rounded = tonumber(("%+.0f"):format(delta))
+    local crossesBoundary = (delta <= buy) ~= (rounded <= buy) or (delta > wait) ~= (rounded > wait)
+    local value = crossesBoundary and ("%+.1f%%"):format(delta) or (rounded == 0 and "0%" or ("%+d%%"):format(rounded))
+    if addon.isGerman then value = value:gsub("%.", ",") end
+    return value
+end
+
+function addon.RecommendationLabel(guidance, count)
+    if count and count < 5 and (guidance == L.BUY or guidance == L.WAIT or guidance == L.NORMAL_PRICE) then
+        return L.PROVISIONAL_RECOMMENDATION:format(guidance)
+    end
+    return guidance
 end
 
 local function medianValue(values)
@@ -705,7 +905,7 @@ function addon.PriorPriceMedian(id, scanAt)
     local target = short and SHORT_MEDIAN_DAYS or comparisonTarget()
     local prices = {}
     local firstDay, lastDay
-    local points = addon.VisibleHistory(id, MEDIAN_LOOKBACK_DAYS, true)
+    local points = addon.PriceAnalysisHistory(id, addon.VisibleHistory(id, MEDIAN_LOOKBACK_DAYS, true))
     for i = #points, 1, -1 do
         local point = points[i]
         if cutoff and point.day < cutoff then break end
@@ -730,7 +930,7 @@ function addon.FavoriteQuote(id)
     local typical, days, target, firstDay, lastDay = addon.PriorPriceMedian(id, at)
     local period = addon.FormatMedianPeriod(firstDay, lastDay)
     if not price then
-        return nil, available, typical, source == "search" and L.SEARCH_NO_BUYOUT or L.NO_BUYOUT,
+        return nil, available, typical, source == "search" and L.SEARCH_NO_BUYOUT or at and L.NO_BUYOUT or L.NO_CURRENT_PRICES,
             nil, nil, nil, nil, period
     end
     if not at then return price, available, typical, L.CACHED_PRICE end
@@ -741,9 +941,9 @@ function addon.FavoriteQuote(id)
     if vendorPrice and vendorPrice < price then
         return price, available, typical, L.BUY_FROM_VENDOR, nil, nil, nil, nil, period
     end
-    if not typical then return price, available, typical, L.NOT_ENOUGH_HISTORY, nil, days end
+    if not typical then return price, available, typical, L.NOT_ENOUGH_HISTORY, nil, days, nil, target end
     local ratio = price / typical
-    local guidance = addon.PriceRecommendation(ratio, "favorites")
+    local guidance = addon.PriceRecommendation(ratio)
     return price, available, typical, guidance, (ratio - 1) * 100, days, nil, target, period
 end
 

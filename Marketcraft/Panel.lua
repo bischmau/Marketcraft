@@ -9,7 +9,8 @@ local sortFields = {
     favorites = {"name", "available", "price", "typical", "delta", "guidance"},
 }
 local professionButton, switchRecipes, switchFavorites, stamp, hint, pageLabel, search, previous, following
-local buyOnlyCheck
+local buyOnlyCheck, alertFilterButton
+local showAlerts = false
 local pageSize = 13
 local firstRowTop = 97
 local shortProfessionNames = {
@@ -69,15 +70,20 @@ function addon.CycleProfession()
     return names[addon.char.primary]
 end
 
-local function recipeRows(query, minimumProfit, minimumMargin)
+local function auctionBeatsVendor(quote, amount)
+    if quote.price and quote.cut and quote.vendor then
+        return quote.price * amount - quote.cut > quote.vendor * amount
+    end
+end
+
+local function recipeRows(query, minimumProfit)
     local list = {}
     local profession = addon.char.professions[addon.char.primary]
     for recipeID, recipe in pairs(profession and profession.recipes or {}) do
         if recipe.name:lower():find(query, 1, true) then
             local quote = addon.RecipeQuote(recipe, recipeID)
-            if quote.available and quote.price and quote.vendor and quote.price > quote.vendor
-                and quote.net and quote.net >= minimumProfit
-                and (minimumMargin == 0 or quote.net * 100 >= quote.price * (quote.yield or recipe.yield) * minimumMargin) then
+            if quote.available and auctionBeatsVendor(quote, quote.yield or recipe.yield)
+                and quote.net and quote.net >= minimumProfit then
                 list[#list + 1] = {id = recipe.output, name = recipe.name, recipe = recipe, recipeID = recipeID, quote = quote}
             end
         end
@@ -94,17 +100,31 @@ end
 
 local function favoriteRows(query)
     local list = {}
-    for key, favorite in pairs(addon.char.favorites) do
+    local favorites = addon.char.favorites
+    if showAlerts then
+        favorites = {}
+        for id in pairs(addon.char.priceAlerts or {}) do favorites[id] = {itemID = id} end
+        for id in pairs(addon.char.priceAlertNotices or {}) do
+            if addon.PriceAlertNotice(id) then favorites[id] = {itemID = id} end
+        end
+    end
+    for key, favorite in pairs(favorites) do
         local id = favorite.itemID
         local fullName = addon.Name(id)
         local name = addon.ShortItemName(id, fullName)
         if name:lower():find(query, 1, true) or fullName:lower():find(query, 1, true) then
             local price, available, typical, guidance, delta, days, quoteAt, target, period = addon.FavoriteQuote(id)
-            if addon.IsFavoriteVariant(favorite) then guidance, delta = L.BASE_VARIANT, nil end
-            if not addon.preferences.favoriteBuyOnly or guidance == L.BUY then
+            if not showAlerts and addon.IsFavoriteVariant(favorite) then guidance, delta = L.BASE_VARIANT, nil end
+            if not addon.preferences.favoriteBuyOnly or (guidance == L.BUY and days and days >= 5) then
+                local active = showAlerts and addon.PriceAlert(id)
+                local notice = showAlerts and addon.PriceAlertNotice(id)
+                local status = notice and (active and L.FAVORITE_ALERT_BOTH or L.PRICE_ALERT_TRIGGERED)
+                    or active and L.PRICE_ALERT_ACTIVE
                 list[#list + 1] = {id = id, name = name, price = price, available = available,
                     typical = typical, guidance = guidance, delta = delta, days = days, quoteAt = quoteAt,
-                    target = target, medianPeriod = period, favoriteKey = key}
+                    target = target, medianPeriod = period, favoriteKey = key, alertStatus = status,
+                    shortAlertStatus = notice and (active and L.FAVORITE_ALERT_BOTH_SHORT or L.FAVORITE_ALERT_HIT_SHORT)
+                        or active and L.FAVORITE_ALERT_ACTIVE_SHORT}
             end
         end
     end
@@ -113,7 +133,8 @@ end
 
 local function sortRows(list)
     local state = sorting[mode]
-    local field = sortFields[mode][state.column]
+    local field = mode == "favorites" and showAlerts and state.column == 2 and "shortAlertStatus"
+        or sortFields[mode][state.column]
     local function value(row)
         local result = field == "name" and row.name or (row.quote or row)[field]
         if type(result) == "string" then return result:lower() end
@@ -139,7 +160,7 @@ local quoteKeys = {"MATERIAL_COST", "CUT", "UNIT_SALE_PRICE", "RECIPE_PROFIT"}
 local function recipeAmounts(quote)
     local money = addon.Money
     return {
-        money(quote.cost and -quote.cost), money(quote.cut and -quote.cut),
+        quote.cost == 0 and "0" or money(quote.cost and -quote.cost), money(quote.cut and -quote.cut),
         money(quote.price), money(quote.net),
     }
 end
@@ -254,11 +275,8 @@ local function refreshProfessionSummary()
     end
     local noticeText
     local minimum = minimumRecipeProfit() * 100
-    if quote.price and quote.cut and quote.vendor and quote.vendor > 0 then
-        local amount = quote.yield or recipe.yield
-        if quote.price * amount - quote.cut <= quote.vendor * amount then
-            noticeText = L.RECIPE_PREFER_VENDOR
-        end
+    if quote.vendor and quote.vendor > 0 and auctionBeatsVendor(quote, quote.yield or recipe.yield) == false then
+        noticeText = L.RECIPE_PREFER_VENDOR
     end
     if not noticeText and quote.net then
         if quote.net <= 0 then
@@ -373,14 +391,14 @@ local function details(button)
         addon.TooltipValue(GameTooltip, L.STACK_VENDOR, money(q.price))
         addon.TooltipValue(GameTooltip, L.STACK_COUNT, tostring(q.count))
     else
-        if row.guidance == L.BUY_FROM_VENDOR then
+        if row.alertStatus then
+            GameTooltip:AddLine(row.alertStatus)
+        elseif row.guidance == L.BUY_FROM_VENDOR then
             GameTooltip:AddLine(L.VENDOR_CHEAPER_REASON)
         else
-            addon.TooltipValue(GameTooltip, L.RECOMMENDATION, row.guidance)
+            addon.TooltipValue(GameTooltip, L.RECOMMENDATION, addon.RecommendationLabel(row.guidance, row.days))
         end
-        if row.guidance == L.NOT_ENOUGH_HISTORY and row.days then
-            addon.TooltipValue(GameTooltip, L.FAVORITE_REFERENCE_DAYS, ("%d / 3"):format(row.days))
-        elseif row.guidance == L.STALE_SCAN and row.quoteAt and row.quoteAt > 0 then
+        if row.guidance == L.STALE_SCAN and row.quoteAt and row.quoteAt > 0 then
             addon.TooltipValue(GameTooltip, L.FAVORITE_PRICE_AS_OF,
                 addon.FormatScanTime(row.quoteAt, true))
         end
@@ -391,10 +409,10 @@ local function details(button)
         addon.TooltipValue(GameTooltip, L.HISTORY_MEDIAN, addon.WholeMoney(row.typical))
         if row.medianPeriod then addon.TooltipValue(GameTooltip, L.HISTORY_MEDIAN_PERIOD, row.medianPeriod) end
         if row.delta then
-            addon.TooltipValue(GameTooltip, L.DEVIATION, ("%+.0f%%"):format(row.delta))
+            addon.TooltipValue(GameTooltip, L.DEVIATION, addon.FormatPriceDeviation(row.delta))
         end
     end
-    local coverage = row.target and row.days < row.target and L.HISTORY_MEDIAN_DAYS:format(row.days, row.target)
+    local coverage = row.target and row.days and row.days < row.target and L.HISTORY_MEDIAN_DAYS:format(row.days, row.target)
     addon.TooltipHints(GameTooltip, coverage, row.recipe and L.RECIPE_SHOPPING_CLICK)
     GameTooltip:Show()
 end
@@ -403,6 +421,10 @@ function addon.UpdateScanProgress()
     if not scanPercent then return end
     local percent = addon.ScanProgress()
     scanPercent:SetText(percent and ("%d%%"):format(percent) or "")
+end
+
+function addon.RefreshFavoriteAlerts()
+    if showAlerts and mode == "favorites" and panel and panel:IsVisible() then addon.Refresh() end
 end
 
 function addon.Refresh()
@@ -428,11 +450,14 @@ function addon.Refresh()
     local query = strtrim(search:GetText()):lower()
     local threshold = minimumRecipeProfit()
     buyOnlyCheck:SetShown(not showRecipes)
+    alertFilterButton:SetShown(not showRecipes)
+    alertFilterButton:SetChecked(showAlerts)
+    alertFilterButton.glow:SetShown(showAlerts)
     buyOnlyCheck:SetChecked(addon.preferences.favoriteBuyOnly)
-    local minimumMargin = addon.preferences.minimumMargin
-    local list = supported and (showRecipes and recipeRows(query, threshold * 100, minimumMargin) or favoriteRows(query)) or {}
+    local list = supported and (showRecipes and recipeRows(query, threshold * 100) or favoriteRows(query)) or {}
     local captions = showRecipes and {L.RECIPE, L.QUANTITY, L.MATERIAL_COST, L.UNIT_SALE_PRICE, L.CUT, L.PROFIT}
-        or {L.FAVORITE, L.QUANTITY, L.UNIT_SALE_PRICE, L.PREVIOUS_MEDIAN, L.DEVIATION, L.RECOMMENDATION_COLUMN}
+        or {showAlerts and L.FAVORITE_ALERT_ITEM or L.FAVORITE, showAlerts and L.FAVORITE_ALERT_STATUS or L.QUANTITY,
+            L.UNIT_SALE_PRICE, L.PREVIOUS_MEDIAN, L.DEVIATION, L.RECOMMENDATION_COLUMN}
     sortRows(list)
     local active = sorting[mode]
     for i, header in ipairs(headers) do
@@ -462,11 +487,12 @@ function addon.Refresh()
             local values
             if showRecipes then
                 local q = row.quote
-                values = {row.name, addon.FormatQuantity(q.available), money(q.cost), money(q.price) .. (row.stackDeal and L.PER_STACK or ""), money(q.cut),
+                values = {row.name, addon.FormatQuantity(q.available), q.cost == 0 and "0" or money(q.cost), money(q.price) .. (row.stackDeal and L.PER_STACK or ""), money(q.cut),
                     money(q.net)}
             else
-                values = {row.name, addon.FormatQuantity(row.available), money(row.price), addon.WholeMoney(row.typical),
-                    row.delta and ("%+.0f%%"):format(row.delta) or "—", row.guidance}
+                values = {row.name, showAlerts and (row.shortAlertStatus or "—") or addon.FormatQuantity(row.available),
+                    money(row.price), addon.WholeMoney(row.typical), row.delta and addon.FormatPriceDeviation(row.delta) or "—",
+                    addon.RecommendationLabel(row.guidance, row.days)}
             end
             local recipeIcon = row.recipe and (row.recipe.icon
                 or (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(row.recipeID)))
@@ -478,7 +504,6 @@ function addon.Refresh()
     local message, emptyMessage
     if showRecipes then
         message = L.RECIPE_THRESHOLD:format(threshold)
-        if minimumMargin > 0 then message = message .. " · " .. L.RECIPE_MARGIN_THRESHOLD:format(minimumMargin) end
         if #list == 0 then
             if not professionName then
                 emptyMessage = L.NO_PRIMARY_PROFESSION
@@ -489,8 +514,11 @@ function addon.Refresh()
             end
         end
     else
-        message = addon.RecommendationRule("favorites")
-        if #list == 0 then
+        message = showAlerts and L.FAVORITE_ALERT_SCOPE or addon.RecommendationRule()
+        if #list == 0 and showAlerts then
+            emptyMessage = addon.preferences.favoriteBuyOnly and L.NO_FAVORITE_BUY_MATCH
+                or query ~= "" and L.NO_FAVORITE_MATCH or L.FAVORITE_ALERT_EMPTY
+        elseif #list == 0 then
             if next(addon.char.favorites) then
                 emptyMessage = addon.preferences.favoriteBuyOnly and L.NO_FAVORITE_BUY_MATCH or L.NO_FAVORITE_MATCH
             else
@@ -529,16 +557,19 @@ function addon.AttachTab()
     local function hideProfessionTooltip()
         professionTooltip:Hide()
     end
+    local function showButtonTooltip(owner, text)
+        professionTooltip:SetOwner(owner, "ANCHOR_BOTTOM")
+        professionTooltip:AddLine(text, 1, 1, 1)
+        local title = _G.MarketcraftProfessionTooltipTextLeft1
+        if title then title:SetFontObject(GameTooltipText) end
+        professionTooltip:Show()
+    end
     professionButton:SetScript("OnEnter", function(self)
         if not self.fullName then return end
         local text = self.GetFontString and self:GetFontString()
         local truncated = text and text.IsTruncated and text:IsTruncated()
         if self:GetText() == self.fullName and not truncated then return end
-        professionTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        professionTooltip:AddLine(self.fullName)
-        local title = _G.MarketcraftProfessionTooltipTextLeft1
-        if title then title:SetFontObject(GameTooltipText) end
-        professionTooltip:Show()
+        showButtonTooltip(self, self.fullName)
     end)
     professionButton:SetScript("OnLeave", hideProfessionTooltip)
     professionButton:SetScript("OnHide", hideProfessionTooltip)
@@ -566,32 +597,55 @@ function addon.AttachTab()
         addon.Refresh()
     end)
     buyOnlyCheck:Hide()
+    alertFilterButton = CreateFrame("CheckButton", nil, panel)
+    alertFilterButton:SetSize(22, 22)
+    alertFilterButton:SetNormalTexture(addon.priceAlertBellTexture)
+    alertFilterButton:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+    local alertGlow = alertFilterButton:CreateTexture(nil, "OVERLAY")
+    alertGlow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+    alertGlow:SetPoint("CENTER")
+    alertGlow:SetSize(30, 30)
+    alertGlow:SetBlendMode("ADD")
+    alertGlow:SetVertexColor(0.35, 0.85, 0.38, 0.58)
+    alertGlow:Hide()
+    alertFilterButton.glow = alertGlow
+    alertFilterButton:SetScript("OnClick", function(self)
+        showAlerts = not not self:GetChecked()
+        page = 1
+        addon.Refresh()
+    end)
+    alertFilterButton:SetScript("OnEnter", function(self)
+        showButtonTooltip(self, L.FAVORITE_ALERT_TOOLTIP)
+    end)
+    alertFilterButton:SetScript("OnLeave", hideProfessionTooltip)
+    alertFilterButton:SetScript("OnHide", hideProfessionTooltip)
+    alertFilterButton:Hide()
     stamp = label(panel, "GameFontHighlightSmall", 13, -45, 570)
     local function scan(kind)
         local warning = addon.RequestScan(kind)
         if warning then hint:SetText(warning) end
     end
     scanButton = button("Scan", 0, 0, 105, function() scan("slow") end)
-    local scanTooltipLine = _G.GameTooltipTextLeft1
-    local scanTooltipFont
-    local function restoreScanTooltipFont()
-        if scanTooltipFont then
-            scanTooltipLine:SetFontObject(scanTooltipFont)
-            scanTooltipFont = nil
-        end
-    end
-    GameTooltip:HookScript("OnTooltipCleared", restoreScanTooltipFont)
-    GameTooltip:HookScript("OnHide", restoreScanTooltipFont)
     scanButton:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:AddLine(L.SCAN_TOOLTIP, 1, 1, 1)
-        if scanTooltipLine and GameTooltipText then
-            scanTooltipFont = scanTooltipLine:GetFontObject()
-            scanTooltipLine:SetFontObject(GameTooltipText)
+        local market = addon.Market()
+        if market.at then
+            local count = addon.ScanItemCount(market)
+            local comparison = market.scanComparison
+            local marker = " |cffffb347!|r"
+            local changed = comparison and comparison.significant and not comparison.rejected and comparison.at == market.at
+            local rejected = comparison and comparison.rejected and comparison.at >= market.at
+            local quantity = L.SCAN_TOOLTIP_COUNT:format(addon.FormatQuantity(count))
+            addon.TooltipHint(GameTooltip, addon.FormatScanTime(market.at, true), GameTooltipText)
+            addon.TooltipHint(GameTooltip, quantity .. (changed and marker or ""), GameTooltipText)
+            if changed then
+                addon.TooltipHint(GameTooltip, L.SCAN_TOOLTIP_PREVIOUS:format(addon.FormatQuantity(comparison.previous)), GameTooltipText)
+            elseif rejected then
+                addon.TooltipHint(GameTooltip, L.SCAN_TOOLTIP_REJECTED:format(addon.FormatQuantity(comparison.count)) .. marker, GameTooltipText)
+            end
+        else
+            addon.TooltipHint(GameTooltip, L.SCAN_TOOLTIP_NONE)
         end
-        local at = addon.Market().at
-        local lastScan = at and addon.FormatScanTime(at, true) or L.SCAN_TOOLTIP_NONE
-        addon.TooltipHints(GameTooltip, L.LATEST_SCAN .. " - " .. lastScan)
         GameTooltip:Show()
     end)
     scanButton:SetScript("OnLeave", function(self)
@@ -602,6 +656,7 @@ function addon.AttachTab()
     end)
     scanButton:ClearAllPoints()
     scanButton:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -10, -10)
+    alertFilterButton:SetPoint("RIGHT", scanButton, "LEFT", -10, 0)
     scanPercent = label(panel, "GameFontHighlight", 0, 0, 105, "CENTER")
     scanPercent:ClearAllPoints()
     scanPercent:SetPoint("TOP", scanButton, "BOTTOM", 0, -3)
@@ -779,7 +834,7 @@ function addon.AttachTab()
         end)
     end)
     if tabs then
-        tabs:CreateTab("MarketcraftAnalysis", panel, "MC", "Marketcraft · MC")
+        tabs:CreateTab("MarketcraftAnalysis", panel, "MC", "Marketcraft")
         return
     end
     fallbackTab = CreateFrame("Button", nil, AuctionHouseFrame, "UIPanelButtonTemplate")

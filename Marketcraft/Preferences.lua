@@ -1,16 +1,20 @@
 local _, addon = ...
+addon.raidWarningDuration = {minimum = 4, maximum = 15, default = 6}
+local warning = addon.raidWarningDuration
 local defaults = {
-    language = "auto", startTab = "last", dateFormat = "auto", timeFormat = "24h",
+    language = "auto", startTab = "last", openMarketcraftOnAH = false, dateFormat = "auto", timeFormat = "24h",
     showArchive = true, useArchiveForRecommendations = true,
     comparisonPeriod = "standard",
-    minimumMargin = 0, favoriteBuyOnly = false,
+    favoriteBuyOnly = false, useBagMaterials = false,
     lowProfit = 1, highProfit = 5, cutPercent = -1, includeCut = true, depositDuration = 0,
     secondary = false, gathering = false, recipeTooltips = true, professionQuote = true,
-    favoriteBuy = -20, favoriteWait = 5, favoriteTooltips = true,
-    historyBuy = -20, historyWait = 5, historyTooltips = true,
+    favoriteBuy = -20, favoriteWait = 5, favoriteTooltips = true, historyTooltips = true,
     showHistoryBuyRecommendation = true, showHistorySaleRecommendation = false,
-    priceAlertScreen = true, priceAlertChat = true, priceAlertSound = "raid",
-    priceAlertScreenText = "", priceAlertChatText = "",
+    priceAlertScreen = true, priceAlertChat = true, priceAlertWarningSound = true,
+    priceAlertScreenDuration = warning.default, priceAlertScreenText = "", priceAlertChatText = "",
+    priceAlertResetOnTrigger = true,
+    itemPriceAlertHint = true,
+    showCraftComparison = true, showItemUses = true, itemCraftingCosts = true,
     itemHistoryHint = true, firstScan = false, priceTimes = false, dailyAverage = false,
     showRecipeUses = true, showSpellUses = true, showWritUses = true,
     showCrateUses = true, showDarkmoonUses = true,
@@ -33,6 +37,12 @@ function addon.LoadPreferences()
     MarketcraftDB = MarketcraftDB or {}
     MarketcraftDB.preferences = type(MarketcraftDB.preferences) == "table" and MarketcraftDB.preferences or {}
     MarketcraftDB.preferences.vendorRange = nil
+    local duration = tonumber(MarketcraftDB.preferences.priceAlertScreenDuration)
+    MarketcraftDB.preferences.priceAlertScreenDuration = duration and math.max(warning.minimum, math.min(warning.maximum, duration)) or nil
+    local saved = MarketcraftDB.preferences
+    saved.favoriteBuy = saved.favoriteBuy or saved.historyBuy
+    saved.favoriteWait = saved.favoriteWait or saved.historyWait
+    saved.historyBuy, saved.historyWait = nil, nil
     addon.preferences = setmetatable(MarketcraftDB.preferences, meta)
 end
 
@@ -40,14 +50,13 @@ function addon.DefaultProfitThreshold(level)
     return level >= 40 and defaults.highProfit or defaults.lowProfit
 end
 
-function addon.RecommendationBounds(context)
+function addon.RecommendationBounds()
     local saved = addon.preferences
-    if context == "favorites" then return saved.favoriteBuy, saved.favoriteWait end
-    return saved.historyBuy, saved.historyWait
+    return saved.favoriteBuy, saved.favoriteWait
 end
 
-function addon.RecommendationRule(context)
-    local buy, wait = addon.RecommendationBounds(context)
+function addon.RecommendationRule()
+    local buy, wait = addon.RecommendationBounds()
     local L = addon.L
     return L.HISTORY_RECOMMENDATION_RULE:format(L.BUY, buy, L.WAIT, wait, L.NORMAL_PRICE)
 end

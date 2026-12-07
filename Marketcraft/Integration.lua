@@ -6,6 +6,7 @@ local scanHouses = {}
 local scanEvents = {}
 local scanProgress = {}
 local listener = {}
+local showPriceAlerts
 
 local function auctionHouseFaction()
     local faction = UnitFactionGroup("npc")
@@ -31,6 +32,11 @@ function listener:ReceiveEvent(event, payload)
             scanProgress[rule.kind] = math.max(0, math.min(100, math.floor(payload * 100 + 0.5)))
         end
     elseif rule.phase == "failed" then
+        local house = scanHouses[rule.kind]
+        if house and addon.db then
+            addon.Market(house).lastScanFailureAt = GetServerTime()
+            addon.ChatMessage(L.SCAN_ABORTED, "MC -")
+        end
         scanHouses[rule.kind] = false
         scanProgress[rule.kind] = nil
     else
@@ -150,6 +156,47 @@ function addon.WatchBankHistoryCell(cell)
     end)
 end
 
+local hoveredRecipeReagent
+
+local function installRecipeReagentTooltip()
+    if not GameTooltip.SetRecipeReagentItem then return end
+    local function clearReagent() hoveredRecipeReagent = nil end
+    GameTooltip:HookScript("OnTooltipCleared", clearReagent)
+    GameTooltip:HookScript("OnHide", clearReagent)
+    hooksecurefunc(GameTooltip, "SetRecipeReagentItem", function(_, recipeID, slotIndex)
+        clearReagent()
+        local trade = C_TradeSkillUI
+        local recipe = trade and trade.GetRecipeSchematic and trade.GetRecipeSchematic(recipeID, false)
+        for _, slot in ipairs(recipe and recipe.reagentSlotSchematics or {}) do
+            if slot.dataSlotIndex == slotIndex and slot.reagents and #slot.reagents == 1 then
+                hoveredRecipeReagent = slot.reagents[1].itemID
+                break
+            end
+        end
+    end)
+end
+
+local function openProfessionHistory(mouse)
+    if mouse ~= "LeftButton" or not isAlt() or not GameTooltip:IsShown() then return end
+    local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
+    local form = page and page.SchematicForm
+    if not form or not form:IsVisible() then return end
+
+    local focus = GetMouseFoci and GetMouseFoci()[1] or GetMouseFocus and GetMouseFocus()
+    while focus and focus ~= form do
+        focus = focus.GetParent and focus:GetParent()
+    end
+    if focus ~= form then return end
+
+    local _, link = GameTooltip:GetItem()
+    local id = type(link) == "string" and not (issecretvalue and issecretvalue(link))
+        and tonumber(link:match("item:(%d+)"))
+    local data = GameTooltip.GetPrimaryTooltipData and GameTooltip:GetPrimaryTooltipData()
+    if not id and data and data.type == Enum.TooltipDataType.Item then id = addon.Positive(data.id) end
+    id = hoveredRecipeReagent or id
+    if id then addon.OpenPricedHistory(id) end
+end
+
 function addon.RequestScan(kind)
     if not addon.auctionOpen or InCombatLockdown() then return L.SCAN_UNAVAILABLE end
     if not addon.IsFactionAuctionHouse(auctionHouseFaction() or addon.lastHouse) then return L.FACTION_AH_ONLY end
@@ -253,7 +300,7 @@ function addon.QueueTradeSearch(id)
             queuedTradeSearch = nil
             if not itemID or not addon.auctionOpen then return end
             local message = searchTradeItems(itemID)
-            if message then print("Marketcraft: " .. message) end
+            if message then addon.ChatMessage(message, "MC -") end
         end)
     end
     return true
@@ -428,6 +475,15 @@ ahTradeClick:SetScript("OnClick", function(self, mouse)
     if id then itemClick(id, mouse) end
 end)
 
+local function selectMarketcraftTab()
+    local tabs = LibStub and LibStub("LibAHTab-1-0", true)
+    if tabs and tabs:DoesIDExist("MarketcraftAnalysis") then
+        tabs:SetSelected("MarketcraftAnalysis")
+    else
+        addon.OpenFallbackTab()
+    end
+end
+
 local function installAH()
     if not addon.auctionOpen then return end
     addon.AttachTab()
@@ -449,20 +505,31 @@ local function installAH()
         item = item and item.ItemDisplay}) do
         if display.GetItemKey and not hooked[display] then
             hooked[display] = true
-            display:HookScript("OnClick", function(self, mouse)
+            local function onItemDisplayClick(self, mouse)
                 if not isAlt() then return end
                 local key = self:GetItemKey()
                 if key then itemClick(key.itemID, mouse) end
-            end)
+            end
+            if type(display.OnClick) == "function" then
+                -- The icon calls the parent mixin directly, bypassing its frame script.
+                hooksecurefunc(display, "OnClick", onItemDisplayClick)
+            else
+                display:HookScript("OnClick", onItemDisplayClick)
+                if display.ItemButton then
+                    display.ItemButton:HookScript("OnClick", function(_, mouse)
+                        onItemDisplayClick(display, mouse)
+                    end)
+                end
+            end
         end
     end
 end
 
 local frame = CreateFrame("Frame")
-for _, event in ipairs({"PLAYER_LOGIN", "ADDON_LOADED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "TRADE_SKILL_SHOW",
+for _, event in ipairs({"PLAYER_LOGIN", "LOADING_SCREEN_DISABLED", "ADDON_LOADED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "TRADE_SKILL_SHOW",
     "TRADE_SKILL_LIST_UPDATE", "AUCTION_HOUSE_FAVORITES_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED",
     "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "BAG_UPDATE_DELAYED", "GET_ITEM_INFO_RECEIVED",
-    "MODIFIER_STATE_CHANGED", "PLAYER_REGEN_DISABLED", "ITEM_SEARCH_RESULTS_UPDATED",
+    "MODIFIER_STATE_CHANGED", "GLOBAL_MOUSE_DOWN", "PLAYER_REGEN_DISABLED", "ITEM_SEARCH_RESULTS_UPDATED",
     "COMMODITY_SEARCH_RESULTS_UPDATED"}) do
     frame:RegisterEvent(event)
 end
@@ -547,8 +614,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
         addon.RegisterSettings()
         addon.PrunePriceHistory()
         addon.RecoverScanBaseline()
+        installRecipeReagentTooltip()
         if Auctionator and not registerScans() then
-            print(L.SCAN_EVENTS_MISSING)
+            addon.ChatMessage(L.SCAN_EVENTS_MISSING, "MC -")
         end
         if type(HandleModifiedItemClick) == "function" then
             hooksecurefunc("HandleModifiedItemClick", function(link)
@@ -573,8 +641,17 @@ frame:SetScript("OnEvent", function(_, event, ...)
         end
     elseif not addon.db then
         return
+    elseif event == "LOADING_SCREEN_DISABLED" then
+        if addon.char then
+            frame:UnregisterEvent(event)
+            C_Timer.After(4, addon.NotifyPendingPriceAlerts)
+            C_Timer.After(8, function()
+                showPriceAlerts(true, true)
+            end)
+        end
     elseif event == "ADDON_LOADED" then
         if ... == "Auctionator" then
+            addon.HookAuctionMaterialTooltip()
             registerScans()
             queueRefresh()
         end
@@ -586,6 +663,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
             if not addon.auctionOpen then return end
             addon.lastHouse = auctionHouseFaction() or addon.lastHouse
             installAH()
+            if addon.preferences.openMarketcraftOnAH and not InCombatLockdown() then
+                selectMarketcraftTab()
+            end
             queueRefresh()
         end)
     elseif event == "AUCTION_HOUSE_CLOSED" then
@@ -600,6 +680,8 @@ frame:SetScript("OnEvent", function(_, event, ...)
         queueRefresh()
     elseif event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
         captureSearch(event, ...)
+    elseif event == "GLOBAL_MOUSE_DOWN" then
+        openProfessionHistory(...)
     elseif event == "MODIFIER_STATE_CHANGED" then
         if isAlt() and GetMouseFoci then
             for _, focus in ipairs(GetMouseFoci() or {}) do addon.WatchBankHistoryCell(focus) end
@@ -626,26 +708,138 @@ frame:SetScript("OnEvent", function(_, event, ...)
     end
 end)
 
+showPriceAlerts = function(finds, automatic)
+    local alerts = {}
+    local field = finds and "priceAlertNotices" or "priceAlerts"
+    for id, alert in pairs(addon.char and addon.char[field] or {}) do
+        if not finds or addon.PriceAlertNotice(id) then
+            alerts[#alerts + 1] = {id = id, name = addon.Name(id), data = alert}
+        end
+    end
+    if #alerts == 0 then
+        if not automatic then
+            local empty = finds and L.PRICE_FINDS_LIST_EMPTY or L.PRICE_ALERTS_LIST_EMPTY
+            addon.ChatMessage(addon.chatAlertColor .. empty .. "|r")
+        end
+        return
+    end
+    table.sort(alerts, function(a, b)
+        if a.name == b.name then return a.id < b.id end
+        return a.name < b.name
+    end)
+    local title = finds and L.PRICE_FINDS_LIST_TITLE or L.PRICE_ALERTS_LIST_TITLE
+    addon.ChatMessage(addon.chatAlertColor .. title .. "|r")
+    local money = GetMoneyString or addon.Money
+    for _, alert in ipairs(alerts) do
+        local below = alert.data.below or alert.data.direction == "below"
+        local direction = below and "<" or ">"
+        local name = alert.name
+        if finds then name = name .. " · " .. money(math.floor(alert.data.price + 0.5)) end
+        addon.ChatMessage(("%s %s %s"):format(name, direction, money(alert.data.target)))
+    end
+end
+
+local function confirmAlertAction(acknowledge)
+    if not addon.char then return end
+    local field = acknowledge and "priceAlertNotices" or "priceAlerts"
+    local entries = addon.char[field]
+    if not entries or not next(entries) then
+        addon.ChatMessage(nil, acknowledge and L.PRICE_FINDS_LIST_EMPTY or L.PRICE_ALERTS_LIST_EMPTY)
+        return
+    end
+    StaticPopupDialogs.MARKETCRAFT_CONFIRM_ALERT_ACTION = {
+        text = "%s",
+        button1 = YES,
+        button2 = CANCEL,
+        OnAccept = function(_, action) action() end,
+        timeout = 0,
+        hideOnEscape = true,
+    }
+    local prompt = acknowledge and L.PRICE_FINDS_ACK_CONFIRM or L.PRICE_ALERTS_DELETE_CONFIRM
+    StaticPopup_Show("MARKETCRAFT_CONFIRM_ALERT_ACTION", prompt, nil, function()
+        addon.char[field] = nil
+        addon.UpdatePriceAlertNotice()
+        addon.ChatMessage(acknowledge and L.PRICE_FINDS_ACK_DONE or L.PRICE_ALERTS_DELETE_DONE, "MC -")
+    end)
+end
+
+local function showScanStatus()
+    if not addon.db then return end
+    local prefix = "MC - " .. L.STATUS_SCAN_LABEL .. ": "
+    if not addon.IsFactionAuctionHouse(addon.lastHouse) then
+        addon.ChatMessage(prefix .. L.FACTION_AH_ONLY)
+        return
+    end
+    local lines = {}
+    local function report(message)
+        lines[#lines + 1] = message
+    end
+    local market = addon.Market()
+    if not Auctionator then
+        report(L.STATUS_NO_AUCTIONATOR)
+    elseif addon.ScanProgress() then
+        report(L.SCAN_RUNNING)
+    end
+    if market.at then
+        report(L.STATUS_LAST_SCAN:format(addon.FormatScanTime(market.at, true), addon.FormatQuantity(addon.ScanItemCount(market))))
+    elseif Auctionator then
+        report(L.SCAN_TOOLTIP_NONE)
+    end
+
+    local comparison = market.scanComparison
+    local failure = market.lastScanFailureAt
+    if failure and failure >= (market.at or 0) and failure >= (comparison and comparison.at or 0) then
+        report(L.SCAN_ABORTED .. " (" .. addon.FormatScanTime(failure, true) .. ")")
+    elseif comparison and comparison.rejected then
+        report(L.STATUS_REJECTED:format(addon.FormatQuantity(comparison.count), addon.FormatScanTime(comparison.at, true)))
+    end
+    local possibleGap = comparison and not comparison.rejected and comparison.at == market.at
+        and comparison.significant and comparison.count < comparison.previous
+    if possibleGap then
+        report(L.STATUS_SCAN_DROP:format(100 * (comparison.previous - comparison.count) / comparison.previous))
+    end
+    local checked, missing, noBuyout = {}, 0, 0
+    for _, favorite in pairs(addon.char and addon.char.favorites or {}) do
+        local id = favorite.itemID
+        if id and not checked[id] then
+            checked[id] = true
+            local price, _, _, at = addon.LatestPrice(id)
+            if not price then
+                if at then noBuyout = noBuyout + 1
+                else missing = missing + 1 end
+            end
+        end
+    end
+    if missing > 0 then report(L.STATUS_FAVORITE_MISSING:format(missing)) end
+    if noBuyout > 0 then report(L.STATUS_FAVORITE_NO_BUYOUT:format(noBuyout)) end
+    if possibleGap then
+        report("")
+        report(L.STATUS_DATA_WARNING)
+    end
+    if #lines > 0 then addon.ChatMessage(prefix .. table.concat(lines, "\n" .. addon.ChatIndent(prefix, 2))) end
+end
+
 SLASH_MARKETCRAFT1 = "/mc"
 SlashCmdList.MARKETCRAFT = function(message)
-    local command = strtrim(message):lower()
-    if command == "beruf" or command == "profession" then
-        if not addon.char then return end
-        local profession = addon.CycleProfession()
-        print(profession and ("Marketcraft: " .. profession) or L.PROFESSION_SWITCH_UNAVAILABLE)
+    local input = strtrim(message)
+    local command = input:lower()
+    if command == "status" then
+        showScanStatus()
+        return
+    end
+    if command == "del alerts" or command == "ack alerts" or command == "ack finds" then
+        confirmAlertAction(command ~= "del alerts")
+        return
+    end
+    if command == "alerts" or command == "alerts triggered" or command == "finds" then
+        showPriceAlerts(command ~= "alerts")
         return
     end
     local id = tonumber(message) or tonumber(message:match("item:(%d+)"))
     if id then addon.OpenHistory(id)
-    elseif addon.auctionOpen then
-        installAH()
-        local tabs = LibStub and LibStub("LibAHTab-1-0", true)
-        if tabs and tabs:DoesIDExist("MarketcraftAnalysis") then
-            tabs:SetSelected("MarketcraftAnalysis")
-        else
-            addon.OpenFallbackTab()
-        end
+    elseif command == "" and addon.settingsCategory and Settings.OpenToCategory then
+        Settings.OpenToCategory(addon.settingsCategory:GetID())
     else
-        print(L.SLASH_HELP)
+        addon.ChatMessage(L.SLASH_HELP, "MC -")
     end
 end

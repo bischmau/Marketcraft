@@ -1,5 +1,6 @@
 local _, addon = ...
 local L = addon.L
+local warning = addon.raidWarningDuration
 local prefs, de
 
 local function tr(english, german)
@@ -19,6 +20,10 @@ local function section(english, german)
 end
 
 local function settingsPages()
+local archives = addon.db.auctionatorArchives or {}
+local factionArchive = archives[addon.regionRealm .. ":" .. (addon.playerHouse or "")]
+local archiveHeading = factionArchive and next(factionArchive) and tr("Auctionator archive", "Auctionator-Archiv")
+    or tr("Auctionator archive (no data)", "Auctionator-Archiv (keine Daten)")
 local smaPeriods = {}
 for period = 2, 14 do smaPeriods[#smaPeriods + 1] = {period, tostring(period)} end
 local alertPlaceholders = tr("Placeholders: %item%, %price%, %target%, %direction%",
@@ -31,9 +36,13 @@ return {
             "Marketcraft wurde mit KI-Unterstützung durch OpenAI Codex entwickelt. Alle Formeln und Berechnungen sind ohne Gewähr."),
         info = {
             {tr("Chat commands", "Chatbefehle"), bullets = true,
-                tr("/mc — open the MC tab", "/mc — MC-Reiter öffnen"),
+                tr("/mc — open Marketcraft options", "/mc — Marketcraft-Optionen öffnen"),
                 tr("/mc <item ID or link> — open price history", "/mc <Item-ID oder Link> — Preisverlauf öffnen"),
-                tr("/mc profession — switch profession", "/mc beruf — Beruf wechseln")},
+                tr("/mc status — show scan status", "/mc status — Scanstatus anzeigen"),
+                tr("/mc alerts — list active price alerts", "/mc alerts — aktive Preisalarme anzeigen"),
+                tr("/mc alerts triggered — list triggered alerts", "/mc alerts triggered — ausgelöste Alarme anzeigen"),
+                tr("/mc del alerts — delete all active price alerts", "/mc del alerts — alle aktiven Preisalarme löschen"),
+                tr("/mc ack alerts — acknowledge triggered alerts", "/mc ack alerts — ausgelöste Alarme bestätigen")},
             {tr("Mouse shortcuts", "Mauskürzel"), bullets = true,
                 tr("Alt+LMB on an item — open price history", "Alt+LMB auf einen Gegenstand — Preisverlauf öffnen"),
                 tr("Alt+RMB on a recipe — add materials to Auctionator", "Alt+RMB auf ein Rezept — Zutaten zur Einkaufsliste"),
@@ -41,14 +50,18 @@ return {
             {tr("Median and recommendation", "Median und Empfehlung"),
                 tr("Marketcraft keeps 30 calendar days. Standard uses up to 14 daily lows from the last 20 calendar days. Short uses only the seven calendar days before the quote day. Both need at least three daily lows and exclude the quote day.",
                     "Marketcraft speichert 30 Kalendertage. Standard nutzt bis zu 14 Tagestiefs aus den letzten 20 Kalendertagen. Kurz nutzt nur die sieben Kalendertage vor dem Preistag. Beide brauchen mindestens drei Tagestiefs und lassen den Preistag aus."),
-                tr("Difference = (price ÷ median − 1) × 100. Favorites and history have separate thresholds.",
-                    "Abweichung = (Preis ÷ Median − 1) × 100. Favoriten und Verlauf haben eigene Schwellen.")},
+                tr("Difference = (price ÷ median − 1) × 100. Favorites and price history use the same thresholds.",
+                    "Abweichung = (Preis ÷ Median − 1) × 100. Favoriten und Preisverlauf verwenden dieselben Schwellen."),
+                tr("With three or four price days, comparisons are provisional. Buy opportunities require at least five price days.",
+                    "Mit drei oder vier Preistagen ist der Vergleich vorläufig. Kaufgelegenheiten erfordern mindestens fünf Preistage.")},
             {tr("Selling assessment", "Verkaufseinschätzung"),
                 tr("Uses the lowest buyout from an item search in the past 15 minutes. Net per item deducts the configured AH cut.",
                     "Verwendet den günstigsten Sofortkauf aus einer Einzelsuche der letzten 15 Minuten. Der Nettoerlös pro Stück berücksichtigt die eingestellte AH-Provision."),
-                tr("Competition is high if at least 5 units and at least 10% of all buyout units share the lowest price. This measures competition, not sales.",
-                    "Die Konkurrenz gilt als hoch, wenn mindestens 5 Stück und mindestens 10 % aller Sofortkauf-Stück zum günstigsten Preis angeboten werden. Die Einschätzung misst Konkurrenz, keine Verkäufe.")},
+                tr("The count and percentage show how much of the buyout quantity is listed at the lowest price. The figures describe current listings.",
+                    "Stückzahl und Prozentwert zeigen, wie viel der Sofortkaufmenge zum günstigsten Preis angeboten wird. Die Zahlen beziehen sich auf die aktuellen Angebote.")},
             {tr("Chart and medians", "Diagramm und Mediane"),
+                tr("Click a chart day to exclude it from historical calculations. Click the gray candle or point to include it again.",
+                    "Klicke auf einen Diagrammtag, um ihn von Verlaufsberechnungen auszuschließen. Klicke erneut auf die graue Kerze oder den Punkt, um den Tag wieder aufzunehmen."),
                 tr("The footer shows the median of the daily lows in the selected view.",
                     "Die Fußzeile zeigt den Median der Tagestiefs im gewählten Zeitraum."),
                 tr("The 14-day line shows the simple moving average (SMA) of the latest daily lows. Each new value replaces the oldest. The default uses seven lows.",
@@ -60,18 +73,19 @@ return {
                 tr("Daily average: weighted by quantities. Grouped scans give an estimate.", "Tagesdurchschnitt: nach Stückzahl gewichtet. Gruppenscans liefern eine Schätzung."),
                 tr("Candle body: first to last scan value. Wick: day’s low to high.", "Kerzenkörper: erster bis letzter Scanwert. Docht: Tagestief bis Tageshoch.")},
             {tr("Crafting profit", "Herstellungsgewinn"),
-                tr("Margin = profit ÷ gross sale price × 100. The minimum margin applies to recipes alongside the minimum profit.",
-                    "Marge = Gewinn ÷ Bruttoverkaufserlös × 100. Für Rezepte gelten Mindestmarge und Mindestgewinn gemeinsam."),
                 tr("Profit = sale price × output − materials − enabled cut and deposit reserve.", "Gewinn = Verkaufspreis × Ausbeute − Materialkosten − aktivierte Provision und Kautionsreserve."),
+                tr("The recipe list requires the auction proceeds after the enabled cut to exceed the vendor sell value.",
+                    "Die Rezeptliste setzt voraus, dass der Auktionserlös nach aktivierter Provision über dem Händlerverkaufswert liegt."),
                 tr("The profession window uses the selected reagents. Custom fee and deposit settings can change MC’s profit.",
                     "Im Berufsfenster zählen die ausgewählten Zutaten. Eigene Provisions- und Kautionseinstellungen können den MC-Gewinn verändern."),
-                tr("A blank minimum profit uses 1 silver below level 40 and 5 silver from level 40. A 0% margin turns that filter off.",
-                    "Ein leerer Mindestgewinn nutzt 1 Silber unter Stufe 40 und 5 Silber ab Stufe 40. 0 % Marge deaktiviert den Margenfilter.")},
+                tr("A blank minimum profit uses 1 silver below level 40 and 5 silver from level 40.",
+                    "Ein leerer Mindestgewinn nutzt 1 Silber unter Stufe 40 und 5 Silber ab Stufe 40.")},
         },
     },
     {title = tr("General", "Allgemein"),
         note = tr("Changing the AddOn language requires a UI reload.", "Nach einem Wechsel der AddOn-Sprache ist ein UI-Neuladen nötig."),
         section("Interface", "Oberfläche"),
+        option("openMarketcraftOnAH", "Marketcraft as default tab", "Marketcraft als Standardreiter", "flag"),
         option("language", "Language (AddOn)", "Sprache (AddOn)", "dropdown", {
             choice("auto", "Game language", "Spielclient"),
             choice("enUS", "English", "Englisch"), choice("deDE", "German", "Deutsch"),
@@ -93,7 +107,9 @@ return {
     {title = "Tooltips",
         note = tr("Price times and averages appear when recorded.", "Uhrzeiten und Durchschnitte erscheinen, wenn Daten vorliegen."),
         section("Items", "Gegenstände"),
+        option("itemPriceAlertHint", "Show price alert status", "Preisalarmstatus anzeigen", "flag"),
         option("itemHistoryHint", "Show price history shortcut", "Mauskürzel für den Preisverlauf anzeigen", "flag"),
+        option("itemCraftingCosts", "Show material costs", "Materialkosten anzeigen", "flag"),
         section("Recipes and favorites", "Rezepte und Favoriten"),
         option("recipeTooltips", "Show on recipes", "Bei Rezepten anzeigen", "flag"),
         option("professionQuote", "Show prices in profession window", "Preise im Berufsfenster anzeigen", "flag"),
@@ -105,11 +121,11 @@ return {
         option("dailyAverage", "Show daily average", "Tagesdurchschnitt anzeigen", "flag"),
     },
     {title = L.RECIPES,
-        note = tr("−1 uses Auctionator’s cut for recipes when available. Reserving a deposit covers one failed listing.",
-            "−1 übernimmt für Rezepte die Auctionator-Provision, sofern verfügbar. Die Kautionsreserve deckt eine erfolglose Auktion ab."),
+        note = tr("Set which recipes appear and how auction fees affect profit.",
+            "Lege fest, welche Rezepte erscheinen und wie Auktionsgebühren in den Gewinn einfließen."),
         section("Profit thresholds", "Gewinngrenzen"),
         option("manualProfit", "Minimum profit", "Mindestgewinn", "optionalSilver", 0, 100000),
-        option("minimumMargin", "Minimum margin (%) · 0 = off", "Mindestmarge (%) · 0 = aus", "number", 0, 100),
+        option("useBagMaterials", "Use materials in bags", "Material aus Taschen einrechnen", "flag"),
         section("Auction fees", "Auktionsgebühren"),
         option("includeCut", "Include auction cut", "AH-Provision berücksichtigen", "flag"),
         option("cutPercent", "Auction cut (%)", "AH-Provision (%)", "number", -1, 100),
@@ -124,37 +140,38 @@ return {
         option("gathering", "Include learned gathering professions", "Gelernte Sammelberufe berücksichtigen", "flag"),
     },
     {title = L.FAVORITES,
-        note = tr("Between the two thresholds, the recommendation is Fair.", "Zwischen beiden Schwellen gilt Normalpreis."),
+        note = tr("These thresholds also apply to price history. Between them, the recommendation is Fair.",
+            "Diese Schwellen gelten auch für den Preisverlauf. Dazwischen lautet die Empfehlung Fair."),
         section("Recommendation", "Empfehlung"),
         option("favoriteBuy", "Buy at or below (%)", "Kaufen bis einschließlich (%)", "number", -100, 0),
         option("favoriteWait", "Wait above (%)", "Warten über (%)", "number", 0, 1000),
     },
     {title = tr("Price history", "Preisverlauf"),
-        section("Buy recommendation", "Kaufempfehlung"),
+        note = tr("Set how Marketcraft evaluates prices, sends alerts, and uses archive data. Adjust shared buy thresholds under Favorites.",
+            "Lege fest, wie Marketcraft Preise bewertet, Alarme meldet und Archivdaten nutzt. Die gemeinsamen Kaufschwellen stehen unter Favoriten."),
+        section("Chart display", "Diagrammanzeige"),
+        option("showCraftComparison", "Show crafting comparison", "Herstellungsvergleich anzeigen", "flag"),
         option("showHistoryBuyRecommendation", "Show buy recommendation", "Kaufempfehlung anzeigen", "flag"),
+        option("showHistorySaleRecommendation", "Show sale recommendation (Beta)", "Verkaufsempfehlung anzeigen (Beta)", "flag"),
+        section("Comparison period", "Vergleichszeitraum"),
         option("comparisonPeriod", "Median period (incl. Favorites)", "Median-Zeitraum (inkl. Favoriten)", "dropdown", {
             choice("standard", "Standard (14 days)", "Standard (14 Tage)"),
             choice("short", "Short (7 days)", "Kurz (7 Tage)"),
         }),
-        option("historyBuy", "Buy at or below (%)", "Kaufen bis einschließlich (%)", "number", -100, 0),
-        option("historyWait", "Wait above (%)", "Warten über (%)", "number", 0, 1000),
-        section("Sale recommendation", "Verkaufsempfehlung"),
-        option("showHistorySaleRecommendation", "Show sale recommendation (Beta)", "Verkaufsempfehlung anzeigen (Beta)", "flag"),
         section("Price alerts", "Preisalarme"),
+        option("priceAlertResetOnTrigger", "Reset alert after triggering", "Alarm nach dem Auslösen zurücksetzen", "flag"),
         option("priceAlertScreen", "Show on screen", "Bildschirmmeldung anzeigen", "flag"),
         option("priceAlertScreenText", "Screen message", "Text der Bildschirmmeldung", "text", 80, alertPlaceholders),
+        option("priceAlertScreenDuration", "Raid warning duration", "Raidwarnungsdauer", "number", warning.minimum, warning.maximum),
         option("priceAlertChat", "Show in chat", "Chatmeldung anzeigen", "flag"),
         option("priceAlertChatText", "Chat message", "Text der Chatmeldung", "text", 160, alertPlaceholders),
-        option("priceAlertSound", "Alert sound", "Alarmton", "dropdown", {
-            choice("raid", "Raid warning", "Schlachtzugswarnung"),
-            choice("ready", "Ready check", "Bereitschaftscheck"),
-            choice("none", "Off", "Aus"),
-        }),
+        option("priceAlertWarningSound", "Play a warning sound", "Warnton abspielen", "flag"),
         {action = addon.TestPriceAlert, label = L.PRICE_ALERT_TEST},
-        section("Auctionator archive", "Auctionator-Archiv"),
+        {heading = archiveHeading},
         option("showArchive", "Show archive in chart", "Archiv im Diagramm anzeigen", "flag"),
         option("useArchiveForRecommendations", "Use archive for recommendations", "Archiv für Empfehlungen nutzen", "flag"),
         section("Item use icons", "Verwendungssymbole"),
+        option("showItemUses", "Show item uses", "Verwendung anzeigen", "flag"),
         option("showRecipeUses", L.ITEM_USE_RECIPES, L.ITEM_USE_RECIPES, "flag"),
         option("showSpellUses", L.ITEM_USE_SPELLS, L.ITEM_USE_SPELLS, "flag"),
         option("showWritUses", L.ITEM_USE_WRITS, L.ITEM_USE_WRITS, "flag"),
@@ -162,8 +179,7 @@ return {
         option("showDarkmoonUses", L.ITEM_USE_DARKMOON, L.ITEM_USE_DARKMOON, "flag"),
     },
     {title = tr("Chart Style", "Diagrammstil"),
-        note = tr("Click a swatch to change its color. A wick threshold of 250 means 2.5× the next plotted high or highest body.",
-            "Klicke auf ein Farbfeld, um die Farbe zu ändern. 250 % kürzt einen Docht ab dem 2,5-Fachen des nächsthöchsten Werts oder höchsten Kerzenkörpers."),
+        note = tr("Click a swatch to change its color.", "Klicke auf ein Farbfeld, um die Farbe zu ändern."),
         section("Candles", "Kerzen"),
         option("candleMinimum", "Minimum-price candles", "Kerzen für Scan-Mindestpreise", "color"),
         option("candleUp", "Rising candles", "Steigende Kerzen", "color"),
@@ -221,6 +237,43 @@ local function command(parent, caption, width, x, y)
     return button
 end
 
+local buyThresholdHelp = {
+    "Price difference from the median. −20% means Buy at 20% below the median or cheaper.",
+    "Abweichung vom Median. Bei −20 % gilt Kaufen ab 20 % unter dem Median.",
+}
+local waitThresholdHelp = {
+    "Price difference from the median. At +5%, Wait applies only above that limit.",
+    "Abweichung vom Median. Bei +5 % gilt Warten erst oberhalb dieser Grenze.",
+}
+local optionHelp = {
+    priceAlertScreenDuration = {
+        ("Sets how long Marketcraft raid warnings stay on screen. Enter %d to %d seconds. Default: %d seconds."):format(warning.minimum, warning.maximum, warning.default),
+        ("Legt fest, wie lange Marketcraft-Raidwarnungen sichtbar bleiben. Eingabe: %d bis %d Sekunden. Standard: %d Sekunden."):format(warning.minimum, warning.maximum, warning.default),
+    },
+    useBagMaterials = {"Only missing materials count toward crafting costs. Bag stock counts as free.",
+        "Nur fehlendes Material zählt zu den Herstellungskosten. Taschenbestände werden mit null angesetzt."},
+    priceAlertResetOnTrigger = {"If disabled, the alert can trigger again after the price leaves and re-enters the target range.",
+        "Ist die Option aus, kann der Alarm erneut auslösen, wenn der Preis die Schwelle erneut in Alarmrichtung überschreitet."},
+    cutPercent = {"−1 uses Auctionator’s crafting cut when available. Otherwise the faction AH default is 5%.",
+        "−1 übernimmt für Rezepte die Auctionator-Provision, sofern verfügbar. Sonst gelten im Fraktions-AH 5 %."},
+    depositDuration = {"Reserves the deposit for one failed listing. Profit needs a known deposit.",
+        "Reserviert die Kaution für eine erfolglose Auktion. Der Gewinn setzt einen bekannten Kautionswert voraus."},
+    favoriteBuy = buyThresholdHelp,
+    favoriteWait = waitThresholdHelp,
+    comparisonPeriod = {"Standard uses up to 14 lows from 20 days. Short uses the seven days before the price date.",
+        "Standard nutzt bis zu 14 Tagestiefs aus 20 Tagen. Kurz nutzt die sieben Tage vor dem Preistag."},
+    showHistorySaleRecommendation = {"Needs a full item search from the last 15 minutes. Shows the share at the lowest buyout.",
+        "Braucht eine vollständige Einzelsuche der letzten 15 Minuten. Zeigt den Anteil zum günstigsten Sofortkauf."},
+    useArchiveForRecommendations = {"Allows archive prices to fill gaps in the comparison median.",
+        "Ergänzt fehlende Tagestiefs im Vergleichsmedian mit Archivpreisen."},
+    smaPeriod = {"Number of available daily lows to average. Days without a price do not count.",
+        "Anzahl verfügbarer Tagestiefs für den Durchschnitt. Tage ohne Preis zählen nicht mit."},
+    wickRatio = {"250% clips extreme wicks above 2.5× the next-highest wick or highest body.",
+        "250 % kürzt extreme Dochte ab dem 2,5-Fachen des nächsthöchsten Dochts oder höchsten Körpers."},
+    historyVendorRange = {"Maximum distance from the vendor sell price for the line to appear in the 7-day chart.",
+        "Maximaler Abstand zum Händlerverkaufspreis, bei dem die Linie im 7-Tage-Chart erscheint."},
+}
+
 local function makeControl(panel, spec, y)
     local key, kind = spec.key, spec.kind
     text(panel, spec.label, "GameFontHighlight", 19, y - 5, 270)
@@ -253,16 +306,6 @@ local function makeControl(panel, spec, y)
         if optional then
             local silver = tr("silver", "Silber")
             text(panel, silver, "GameFontHighlight", 388, y - 5, 58)
-            control:SetScript("OnEnter", function(self)
-                GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-                GameTooltip:AddLine(tr("Automatic minimum profit", "Automatischer Mindestgewinn"))
-                addon.TooltipValue(GameTooltip, tr("Below level 40", "Unter Stufe 40"), addon.DefaultProfitThreshold(39) .. " " .. silver)
-                addon.TooltipValue(GameTooltip, tr("Level 40 and above", "Ab Stufe 40"), addon.DefaultProfitThreshold(40) .. " " .. silver)
-                GameTooltip:Show()
-            end)
-            control:SetScript("OnLeave", function(self)
-                if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
-            end)
         end
         sync = function()
             local value = prefs[key] == nil and "" or tostring(prefs[key])
@@ -301,16 +344,6 @@ local function makeControl(panel, spec, y)
         end)
         control:SetScript("OnEnterPressed", control.ClearFocus)
         control:SetScript("OnEscapePressed", function(self) sync(); self:ClearFocus() end)
-        control:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-            GameTooltip:AddLine(spec.label)
-            if spec.b then GameTooltip:AddLine(spec.b, 1, 1, 1, true) end
-            addon.TooltipHints(GameTooltip, tr("Leave empty for the default text.", "Leer lassen für den Standardtext."))
-            GameTooltip:Show()
-        end)
-        control:SetScript("OnLeave", function(self)
-            if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
-        end)
     elseif kind == "dropdown" then
         control = CreateFrame("DropdownButton", nil, panel, "WowStyle1DropdownTemplate")
         control:SetSize(144, 24)
@@ -362,6 +395,37 @@ local function makeControl(panel, spec, y)
             })
         end)
     end
+    local help = optionHelp[key]
+    if help or kind == "optionalSilver" or kind == "text" then
+        local function show(owner)
+            if kind == "dropdown" and owner.IsMenuOpen and owner:IsMenuOpen() then return end
+            GameTooltip:SetOwner(owner, "ANCHOR_BOTTOM")
+            if kind == "optionalSilver" then
+                local silver = tr("silver", "Silber")
+                GameTooltip:AddLine(tr("Automatic minimum profit", "Automatischer Mindestgewinn"))
+                addon.TooltipValue(GameTooltip, tr("Below level 40", "Unter Stufe 40"), addon.DefaultProfitThreshold(39) .. " " .. silver)
+                addon.TooltipValue(GameTooltip, tr("Level 40 and above", "Ab Stufe 40"), addon.DefaultProfitThreshold(40) .. " " .. silver)
+            else
+                GameTooltip:AddLine(spec.label)
+                if help then
+                    GameTooltip:AddLine(tr(help[1], help[2]), 1, 1, 1, true)
+                else
+                    if spec.b then GameTooltip:AddLine(spec.b, 1, 1, 1, true) end
+                    addon.TooltipHints(GameTooltip, tr("Leave empty for the default text.", "Leer lassen für den Standardtext."))
+                end
+            end
+            GameTooltip:Show()
+        end
+        local function hide(owner)
+            if GameTooltip:IsOwned(owner) then GameTooltip:Hide() end
+        end
+        control:HookScript("OnEnter", show)
+        control:HookScript("OnLeave", hide)
+        control:HookScript("OnHide", hide)
+        if kind == "dropdown" then
+            control:HookScript("OnClick", hide)
+        end
+    end
     return sync
 end
 
@@ -373,11 +437,20 @@ local function makePage(definition)
     local panel = CreateFrame("Frame", nil, scroll)
     panel:SetWidth(465)
     scroll:SetScrollChild(panel)
-    text(panel, definition.title, "GameFontNormalLarge", 19, -20, 410)
+    if definition.info then
+        local logo = panel:CreateTexture(nil, "ARTWORK")
+        logo:SetTexture("Interface\\AddOns\\Marketcraft\\HelpLogo")
+        logo:SetSize(34, 34)
+        logo:SetPoint("TOPLEFT", 19, -11)
+    end
+    local titleX = definition.info and 61 or 19
+    text(panel, definition.title, "GameFontNormalLarge", titleX, -20, 429 - titleX)
     local y = -58
     if definition.info then
         local intro = text(panel, definition.intro, "GameFontHighlight", 19, y, 420)
-        y = y - intro:GetStringHeight() - 15
+        y = y - intro:GetStringHeight() - 13
+        settingsDivider(panel, y)
+        y = y - 16
         for _, group in ipairs(definition.info) do
             text(panel, group[1], "GameFontNormal", 19, y, 420)
             y = y - 18
@@ -526,10 +599,12 @@ function addon.RegisterSettings()
     if not Settings or not Settings.RegisterCanvasLayoutCategory
         or not Settings.RegisterCanvasLayoutSubcategory then return end
     prefs = addon.preferences
-    de = L.NORMAL_PRICE == "Normalpreis"
+    de = addon.isGerman
     local pages = settingsPages()
-    local parent = Settings.RegisterCanvasLayoutCategory(makePage(pages[1]), "Marketcraft")
+    local overview = makePage(pages[1])
+    local parent = Settings.RegisterCanvasLayoutCategory(overview, "Marketcraft")
     Settings.RegisterAddOnCategory(parent)
+    addon.settingsCategory = parent
     for index = 2, #pages do
         local def = pages[index]
         local child = Settings.RegisterCanvasLayoutSubcategory(parent, makePage(def), def.title)
