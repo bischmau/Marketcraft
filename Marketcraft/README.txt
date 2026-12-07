@@ -11,7 +11,7 @@ INSTALLATION
   hört auf abgeschlossene direkte und schrittweise Auctionator-Vollscans. Es sendet keine AH-Anfragen.
 - Öffne einmal das Herstellungsfenster deines Hauptberufs. Wenn du mehrere
   Herstellungsberufe erfasst hast, wechsle im AH-Reiter „MC“ über den Berufsnamen
-  oder mit /mc beruf. Die Auswahl wird pro Charakter gespeichert.
+  den Beruf. Die Auswahl wird pro Charakter gespeichert.
 
 PREISVERLAUF
 Alt+LMB auf einen Gegenstand in den Taschen, in Blizzards AH-Trefferliste

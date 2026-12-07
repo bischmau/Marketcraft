@@ -1,5 +1,15 @@
 local _, addon = ...
 local L = addon.L
+addon.chatGold = "|cffe8bd72"
+addon.chatAlertColor = "|cffffff00"
+
+function addon.ChatMessage(message, heading)
+    if heading then
+        message = addon.chatGold .. heading .. "|r" .. (message and " " .. message or "")
+    end
+    DEFAULT_CHAT_FRAME:AddMessage(message, 1, 1, 1)
+end
+addon.priceAlertBellTexture = "Interface\\Icons\\INV_Misc_Bell_01"
 local now = GetServerTime
 
 function addon.Positive(value)
@@ -50,7 +60,7 @@ local function restoreHintFonts(tooltip)
     end
 end
 
-function addon.TooltipHint(tooltip, hint)
+function addon.TooltipHint(tooltip, hint, font)
     tooltip:AddLine(hint, 0.75, 0.75, 0.75, true)
     local name = tooltip.GetName and tooltip:GetName()
     local index = tooltip.NumLines and tooltip:NumLines()
@@ -67,7 +77,8 @@ function addon.TooltipHint(tooltip, hint)
         tooltip:HookScript("OnHide", restoreHintFonts)
     end
     fonts[line] = {path = path, size = size, flags = flags}
-    line:SetFont(path, size - 1, flags)
+    if font then path, size, flags = font:GetFont() end
+    if path and size and size > 8 then line:SetFont(path, size - 1, flags) end
 end
 
 function addon.TooltipHints(tooltip, ...)
@@ -122,6 +133,8 @@ function addon.Init()
     local key = UnitGUID("player") or (addon.regionRealm .. ":" .. UnitName("player"))
     db.characters[key] = db.characters[key] or { professions = {}, favorites = {} }
     addon.char, addon.db = db.characters[key], db
+    addon.char.alertRealm = addon.regionRealm
+    addon.char.alertFaction = addon.playerHouse
     addon.lastHouse = addon.playerHouse
 end
 
