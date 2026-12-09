@@ -37,7 +37,7 @@ return {
         info = {
             {tr("Chat commands", "Chatbefehle"), bullets = true,
                 tr("/mc — open Marketcraft options", "/mc — Marketcraft-Optionen öffnen"),
-                tr("/mc <item ID or link> — open price history", "/mc <Item-ID oder Link> — Preisverlauf öffnen"),
+                tr("/mc <item name, ID or link> — open price history", "/mc <Itemname, ID oder Link> — Preisverlauf öffnen"),
                 tr("/mc status — show scan status", "/mc status — Scanstatus anzeigen"),
                 tr("/mc alerts — list active price alerts", "/mc alerts — aktive Preisalarme anzeigen"),
                 tr("/mc alerts triggered — list triggered alerts", "/mc alerts triggered — ausgelöste Alarme anzeigen"),
@@ -86,6 +86,7 @@ return {
         note = tr("Changing the AddOn language requires a UI reload.", "Nach einem Wechsel der AddOn-Sprache ist ein UI-Neuladen nötig."),
         section("Interface", "Oberfläche"),
         option("openMarketcraftOnAH", "Marketcraft as default tab", "Marketcraft als Standardreiter", "flag"),
+        option("showSalesTab", "Show trade tab", "Handelsreiter anzeigen", "flag"),
         option("language", "Language (AddOn)", "Sprache (AddOn)", "dropdown", {
             choice("auto", "Game language", "Spielclient"),
             choice("enUS", "English", "Englisch"), choice("deDE", "German", "Deutsch"),
@@ -110,6 +111,7 @@ return {
         option("itemPriceAlertHint", "Show price alert status", "Preisalarmstatus anzeigen", "flag"),
         option("itemHistoryHint", "Show price history shortcut", "Mauskürzel für den Preisverlauf anzeigen", "flag"),
         option("itemCraftingCosts", "Show material costs", "Materialkosten anzeigen", "flag"),
+        option("itemAuctionQuantities", "Show quantities bought and sold", "Gekaufte und verkaufte Stückzahl anzeigen", "flag"),
         section("Recipes and favorites", "Rezepte und Favoriten"),
         option("recipeTooltips", "Show on recipes", "Bei Rezepten anzeigen", "flag"),
         option("professionQuote", "Show prices in profession window", "Preise im Berufsfenster anzeigen", "flag"),
@@ -140,33 +142,23 @@ return {
         option("gathering", "Include learned gathering professions", "Gelernte Sammelberufe berücksichtigen", "flag"),
     },
     {title = L.FAVORITES,
-        note = tr("These thresholds also apply to price history. Between them, the recommendation is Fair.",
-            "Diese Schwellen gelten auch für den Preisverlauf. Dazwischen lautet die Empfehlung Fair."),
+        note = tr("These settings apply to buy recommendations in Favorites and Price History.",
+            "Diese Einstellungen gelten für Kaufempfehlungen in den Favoriten und im Preisverlauf."),
         section("Recommendation", "Empfehlung"),
+        option("comparisonPeriod", "Median period", "Median-Zeitraum", "dropdown", {
+            choice("standard", "Standard (14 days)", "Standard (14 Tage)"),
+            choice("short", "Short (7 days)", "Kurz (7 Tage)"),
+        }),
         option("favoriteBuy", "Buy at or below (%)", "Kaufen bis einschließlich (%)", "number", -100, 0),
         option("favoriteWait", "Wait above (%)", "Warten über (%)", "number", 0, 1000),
     },
     {title = tr("Price history", "Preisverlauf"),
-        note = tr("Set how Marketcraft evaluates prices, sends alerts, and uses archive data. Adjust shared buy thresholds under Favorites.",
-            "Lege fest, wie Marketcraft Preise bewertet, Alarme meldet und Archivdaten nutzt. Die gemeinsamen Kaufschwellen stehen unter Favoriten."),
+        note = tr("Set how Marketcraft evaluates prices and uses archive data. Set the median period and buy thresholds under Favorites.",
+            "Lege fest, wie Marketcraft Preise bewertet und Archivdaten nutzt. Median-Zeitraum und Kaufschwellen stehen unter Favoriten."),
         section("Chart display", "Diagrammanzeige"),
         option("showCraftComparison", "Show crafting comparison", "Herstellungsvergleich anzeigen", "flag"),
         option("showHistoryBuyRecommendation", "Show buy recommendation", "Kaufempfehlung anzeigen", "flag"),
         option("showHistorySaleRecommendation", "Show sale recommendation (Beta)", "Verkaufsempfehlung anzeigen (Beta)", "flag"),
-        section("Comparison period", "Vergleichszeitraum"),
-        option("comparisonPeriod", "Median period (incl. Favorites)", "Median-Zeitraum (inkl. Favoriten)", "dropdown", {
-            choice("standard", "Standard (14 days)", "Standard (14 Tage)"),
-            choice("short", "Short (7 days)", "Kurz (7 Tage)"),
-        }),
-        section("Price alerts", "Preisalarme"),
-        option("priceAlertResetOnTrigger", "Reset alert after triggering", "Alarm nach dem Auslösen zurücksetzen", "flag"),
-        option("priceAlertScreen", "Show on screen", "Bildschirmmeldung anzeigen", "flag"),
-        option("priceAlertScreenText", "Screen message", "Text der Bildschirmmeldung", "text", 80, alertPlaceholders),
-        option("priceAlertScreenDuration", "Raid warning duration", "Raidwarnungsdauer", "number", warning.minimum, warning.maximum),
-        option("priceAlertChat", "Show in chat", "Chatmeldung anzeigen", "flag"),
-        option("priceAlertChatText", "Chat message", "Text der Chatmeldung", "text", 160, alertPlaceholders),
-        option("priceAlertWarningSound", "Play a warning sound", "Warnton abspielen", "flag"),
-        {action = addon.TestPriceAlert, label = L.PRICE_ALERT_TEST},
         {heading = archiveHeading},
         option("showArchive", "Show archive in chart", "Archiv im Diagramm anzeigen", "flag"),
         option("useArchiveForRecommendations", "Use archive for recommendations", "Archiv für Empfehlungen nutzen", "flag"),
@@ -177,6 +169,21 @@ return {
         option("showWritUses", L.ITEM_USE_WRITS, L.ITEM_USE_WRITS, "flag"),
         option("showCrateUses", L.ITEM_USE_CRATES, L.ITEM_USE_CRATES, "flag"),
         option("showDarkmoonUses", L.ITEM_USE_DARKMOON, L.ITEM_USE_DARKMOON, "flag"),
+    },
+    {title = tr("Alerts", "Alarme"),
+        note = tr("Choose how Marketcraft notifies you when a price alert triggers.",
+            "Lege fest, wie Marketcraft dich bei einem ausgelösten Preisalarm benachrichtigt."),
+        section("Behavior", "Verhalten"),
+        option("priceAlertResetOnTrigger", "Reset alert after triggering", "Alarm nach dem Auslösen zurücksetzen", "flag"),
+        section("Screen", "Bildschirm"),
+        option("priceAlertScreen", "Show on screen", "Bildschirmmeldung anzeigen", "flag"),
+        option("priceAlertScreenText", "Screen message", "Text der Bildschirmmeldung", "text", 80, alertPlaceholders),
+        option("priceAlertScreenDuration", "Raid warning duration", "Raidwarnungsdauer", "number", warning.minimum, warning.maximum),
+        section("Chat and sound", "Chat und Ton"),
+        option("priceAlertChat", "Show in chat", "Chatmeldung anzeigen", "flag"),
+        option("priceAlertChatText", "Chat message", "Text der Chatmeldung", "text", 160, alertPlaceholders),
+        option("priceAlertWarningSound", "Play a warning sound", "Warnton abspielen", "flag"),
+        {action = addon.TestPriceAlert, label = L.PRICE_ALERT_TEST},
     },
     {title = tr("Chart Style", "Diagrammstil"),
         note = tr("Click a swatch to change its color.", "Klicke auf ein Farbfeld, um die Farbe zu ändern."),
@@ -429,23 +436,25 @@ local function makeControl(panel, spec, y)
     return sync
 end
 
-local function makePage(definition)
+local attachSettingsSearch
+
+local function makePage(definition, pages)
     local canvas = CreateFrame("Frame")
     local scroll = CreateFrame("ScrollFrame", nil, canvas, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT")
+    scroll:SetPoint("TOPLEFT", 0, definition.info and -49 or 0)
     scroll:SetPoint("BOTTOMRIGHT", -26, definition.info and 0 or 46)
     local panel = CreateFrame("Frame", nil, scroll)
     panel:SetWidth(465)
     scroll:SetScrollChild(panel)
     if definition.info then
-        local logo = panel:CreateTexture(nil, "ARTWORK")
+        local logo = canvas:CreateTexture(nil, "ARTWORK")
         logo:SetTexture("Interface\\AddOns\\Marketcraft\\HelpLogo")
         logo:SetSize(34, 34)
         logo:SetPoint("TOPLEFT", 19, -11)
     end
     local titleX = definition.info and 61 or 19
-    text(panel, definition.title, "GameFontNormalLarge", titleX, -20, 429 - titleX)
-    local y = -58
+    text(definition.info and canvas or panel, definition.title, "GameFontNormalLarge", titleX, -20, 429 - titleX)
+    local y = definition.info and -9 or -58
     if definition.info then
         local intro = text(panel, definition.intro, "GameFontHighlight", 19, y, 420)
         y = y - intro:GetStringHeight() - 13
@@ -509,6 +518,7 @@ local function makePage(definition)
         canvas:SetScript("OnShow", refresh)
     end
     panel:SetHeight(-y + 22)
+    if definition.info then attachSettingsSearch(canvas, scroll, pages) end
     return canvas
 end
 
@@ -516,23 +526,15 @@ local function searchText(value)
     return value:lower():gsub("Ä", "ä"):gsub("Ö", "ö"):gsub("Ü", "ü"):gsub("ẞ", "ß")
 end
 
-local function makeSearchPage(pages, title)
-    local canvas = CreateFrame("Frame")
-    text(canvas, title, "GameFontNormalLarge", 19, -20, 410)
-    local note = text(canvas, tr("Enter a setting or category.", "Einstellung oder Kategorie eingeben."),
-        "GameFontHighlightSmall", 19, -58, 420)
-    local dividerY = -58 - note:GetStringHeight() - 13
-    settingsDivider(canvas, dividerY)
-    local searchY = dividerY - 16
-
+attachSettingsSearch = function(canvas, helpScroll, pages)
     local search = CreateFrame("EditBox", nil, canvas, "SearchBoxTemplate")
-    search:SetPoint("TOPLEFT", 19, searchY)
-    search:SetSize(275, 24)
+    search:SetPoint("TOPLEFT", 225, -16)
+    search:SetSize(214, 24)
     search:SetAutoFocus(false)
     search:SetMaxLetters(80)
 
     local scroll = CreateFrame("ScrollFrame", nil, canvas, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", 0, searchY - 35)
+    scroll:SetPoint("TOPLEFT", 0, -49)
     scroll:SetPoint("BOTTOMRIGHT", -26, 0)
     local panel = CreateFrame("Frame", nil, scroll)
     panel:SetWidth(465)
@@ -584,6 +586,8 @@ local function makeSearchPage(pages, title)
             end
             result.row:SetShown(matches)
         end
+        helpScroll:SetShown(query == "")
+        scroll:SetShown(query ~= "")
         status:SetShown(query ~= "" and y == 0)
         panel:SetHeight(math.max(y + 8, 30))
         scroll:SetVerticalScroll(0)
@@ -592,7 +596,6 @@ local function makeSearchPage(pages, title)
     search:HookScript("OnTextChanged", refresh)
     canvas:SetScript("OnShow", refresh)
     refresh()
-    return canvas
 end
 
 function addon.RegisterSettings()
@@ -601,7 +604,7 @@ function addon.RegisterSettings()
     prefs = addon.preferences
     de = addon.isGerman
     local pages = settingsPages()
-    local overview = makePage(pages[1])
+    local overview = makePage(pages[1], pages)
     local parent = Settings.RegisterCanvasLayoutCategory(overview, "Marketcraft")
     Settings.RegisterAddOnCategory(parent)
     addon.settingsCategory = parent
@@ -610,7 +613,4 @@ function addon.RegisterSettings()
         local child = Settings.RegisterCanvasLayoutSubcategory(parent, makePage(def), def.title)
         Settings.RegisterAddOnCategory(child)
     end
-    local searchTitle = tr("Search", "Suche")
-    local search = Settings.RegisterCanvasLayoutSubcategory(parent, makeSearchPage(pages, searchTitle), searchTitle)
-    Settings.RegisterAddOnCategory(search)
 end

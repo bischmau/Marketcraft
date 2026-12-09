@@ -189,12 +189,12 @@ function addon.ReadProfessionRecipe(id)
 end
 
 local craftingProfessions = {
-    [164] = true, [165] = true, [171] = true, [185] = true, [197] = true,
+    [164] = true, [165] = true, [171] = true, [197] = true,
     [202] = true, [333] = true, [755] = true, [773] = true,
 }
 
 local function includeProfession(id)
-    return craftingProfessions[id] or addon.preferences.secondary and id == 129
+    return craftingProfessions[id] or addon.preferences.secondary and (id == 129 or id == 185)
         or addon.preferences.gathering and (id == 182 or id == 186 or id == 393 or id == 356)
 end
 

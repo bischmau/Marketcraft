@@ -583,17 +583,35 @@ function addon.VendorMaterialPrice(id)
     end
 end
 
+function addon.RecipeBookMaterialCost(ingredients, includeMaterials)
+    if not addon.AuctionatorUsesSharedMarketCache() then return end
+    local total = 0
+    local materials = includeMaterials and {}
+    for id, quantity in pairs(ingredients) do
+        local vendor = addon.VendorBuyPrice(id)
+        local auction = addon.Positive(auctionatorQuery("GetAuctionPriceByItemID", nil, id))
+        local price = vendor and auction and math.min(vendor, auction) or vendor or auction
+        if not price then return end
+        local cost = price * quantity
+        total = total + cost
+        if materials then materials[id] = {quantity = quantity, cost = cost} end
+    end
+    return total, materials
+end
+
 local function bagCount(id)
     local getItemCount = C_Item.GetItemCount or GetItemCount
     return getItemCount and (addon.Positive(getItemCount(id, false)) or 0) or 0
 end
 
-function addon.MaterialCost(recipe, useBagMaterials, fullScanOnly)
+function addon.MaterialCost(recipe, useBagMaterials, fullScanOnly, includeMaterials)
     if recipe.complex then return end
     local total, estimated = 0, false
+    local materials = includeMaterials and {}
     for item, required in pairs(recipe.ingredients) do
         local amount = useBagMaterials and math.max(0, required - bagCount(item)) or required
         if amount > 0 then
+            local before = total
             local price, available, tiers, source, vendorPrice
             if fullScanOnly then
                 price, available, tiers = addon.ScanQuote(item)
@@ -620,9 +638,10 @@ function addon.MaterialCost(recipe, useBagMaterials, fullScanOnly)
                 end
                 if remaining > 0 then return end
             end
+            if materials then materials[item] = {quantity = amount, cost = total - before} end
         end
     end
-    return total, estimated
+    return total, estimated, materials
 end
 
 function addon.AuctionCut(gross)
@@ -684,7 +703,7 @@ local function recipeDeposit(id, quantity)
     end
 end
 
-local function factionCraftCost(schematic, transaction, useBagMaterials)
+local function factionCraftCost(schematic, transaction, useBagMaterials, auctionPrice)
     local total = 0
     local stock = useBagMaterials and {}
     local function owned(id)
@@ -707,7 +726,7 @@ local function factionCraftCost(schematic, transaction, useBagMaterials)
             if id then
                 local allocation = allocations and allocations:FindAllocationByReagent(reagent)
                 local vendor = addon.VendorBuyPrice(id)
-                local auction = addon.LatestPrice(id)
+                local auction = auctionPrice(id)
                 local price = vendor and auction and math.min(vendor, auction) or vendor or auction
                 if allocation and allocation:GetQuantity() > 0 then
                     local missing = consume(id, allocation:GetQuantity())
@@ -748,8 +767,12 @@ local function auctionatorRecipeQuote(recipe, recipeID, form)
 
     local cost
     local useBagMaterials = addon.preferences.useBagMaterials
-    if addon.AuctionatorUsesSharedMarketCache() or useBagMaterials then
-        cost = factionCraftCost(schematic, transaction, useBagMaterials)
+    if useBagMaterials or (not form and addon.AuctionatorUsesSharedMarketCache()) then
+        local function auctionPrice(id)
+            if form then return addon.Positive(auctionatorQuery("GetAuctionPriceByItemID", nil, id)) end
+            return addon.LatestPrice(id)
+        end
+        cost = factionCraftCost(schematic, transaction, useBagMaterials, auctionPrice)
     else
         cost = calculate(schematic, transaction)
     end
@@ -759,7 +782,10 @@ local function auctionatorRecipeQuote(recipe, recipeID, form)
     local link
     if info and info.isEnchantingRecipe then
         local vellumID = Auctionator.Constants.EnchantingVellumID
-        if vellumID and (not useBagMaterials or bagCount(vellumID) == 0) then
+        local outputs = Auctionator.CraftingInfo.EnchantSpellsToItems
+        local mapped = outputs and outputs[recipeID]
+        if (not form or mapped and addon.Positive(auctionatorQuery("GetAuctionPriceByItemID", nil, mapped[1])))
+            and vellumID and (not useBagMaterials or bagCount(vellumID) == 0) then
             cost = cost + (api.GetVendorPriceByItemID("Marketcraft", vellumID) or 0)
         end
     else
@@ -793,9 +819,24 @@ function addon.RecipeQuote(recipe, recipeID, form)
     local ok, cost, link, yield = pcall(auctionatorRecipeQuote, recipe, recipeID, form)
     local usesAuctionator = ok and type(cost) == "number"
     if not usesAuctionator then
-        cost, yield = addon.MaterialCost(recipe, addon.preferences.useBagMaterials), recipe.yield
+        yield = recipe.yield
+        if (not form or not Auctionator) and recipe.ingredients then
+            cost = addon.MaterialCost(recipe, addon.preferences.useBagMaterials)
+        else
+            cost, link = nil, nil
+        end
     end
-    local price = addon.LatestPrice(recipe.output, usesAuctionator and link or nil)
+    local price
+    if form and Auctionator then
+        local enchantOutputs = Auctionator.CraftingInfo and Auctionator.CraftingInfo.EnchantSpellsToItems
+        local enchant = enchantOutputs and enchantOutputs[recipeID]
+        local output = enchant and enchant[1] or recipe.output
+        if output then
+            price = addon.Positive(auctionatorQuery("GetAuctionPriceByItemID", "GetAuctionPriceByItemLink", output, link))
+        end
+    elseif recipe.output then
+        price = addon.LatestPrice(recipe.output, usesAuctionator and link or nil)
+    end
     local gross = price and price * yield
     local cut = gross and addon.AuctionCut(gross)
     local proceeds = gross and gross - cut
@@ -805,10 +846,10 @@ function addon.RecipeQuote(recipe, recipeID, form)
         proceeds = gross * factor
         cut = gross - proceeds
     end
-    local deposit = recipeDeposit(recipe.output, yield)
+    local deposit = recipe.output and recipeDeposit(recipe.output, yield)
     local net = cost and proceeds and (prefs.depositDuration == 0 or deposit ~= nil)
         and proceeds - cost - (deposit or 0) or nil
-    local vendor = select(11, C_Item.GetItemInfo(recipe.output))
+    local vendor = recipe.output and select(11, C_Item.GetItemInfo(recipe.output))
     if type(vendor) ~= "number" or (issecretvalue and issecretvalue(vendor)) or vendor < 0 then vendor = nil end
     return {cost = cost, price = price, available = available, net = net, cut = cut,
         vendor = vendor, deposit = deposit, yield = yield}

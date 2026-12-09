@@ -134,6 +134,12 @@ end
 
 local auctionTooltipHooked
 
+local function isCraftingMaterial(id)
+    local _, _, _, _, _, _, _, _, _, _, _, classID, _, _, _, _, reagent = C_Item.GetItemInfo(id)
+    local tradeGoods = Enum.ItemClass and Enum.ItemClass.Tradegoods or 7
+    return reagent == true or (reagent == nil and classID == tradeGoods)
+end
+
 function addon.HookAuctionMaterialTooltip()
     local prices = Auctionator and Auctionator.Tooltip
     if auctionTooltipHooked or not prices or not prices.AddAuctionTip then return end
@@ -144,10 +150,14 @@ function addon.HookAuctionMaterialTooltip()
             or cannotAuction or not addon.Positive(auctionPrice) then return end
         local config = Auctionator.Config
         if not config or not config.Get(config.Options.AUCTION_TOOLTIPS) then return end
+        local owner = tooltip:GetOwner()
+        local bankItem = owner and type(owner.csItem) == "table" and addon.Positive(owner.csItem.id)
         local _, link = tooltip:GetItem()
-        if type(link) ~= "string" or (issecretvalue and issecretvalue(link)) then return end
-        local id = tonumber(link:match("item:(%d+)"))
-        if not id then return end
+        local id = type(link) == "string" and not (issecretvalue and issecretvalue(link))
+            and tonumber(link:match("item:(%d+)"))
+        if bankItem and id and bankItem ~= id then return end
+        id = bankItem or id
+        if not id or (id ~= 18042 and not addon.craftComparisonRecipes[id]) or isCraftingMaterial(id) then return end
         -- Recipe-item tooltips can include a second tooltip for the resulting item.
         local primary = tooltip.GetPrimaryTooltipData and tooltip:GetPrimaryTooltipData()
         local primaryID = primary and addon.Positive(primary.id)
@@ -156,12 +166,12 @@ function addon.HookAuctionMaterialTooltip()
         local heading = tooltipName and _G[tooltipName .. "TextLeft1"]
         local title = heading and heading:GetText()
         local itemName = C_Item.GetItemNameByID(id)
-        if title and not (issecretvalue and issecretvalue(title)) and itemName and title ~= itemName then return end
-        local quantity = addon.Positive(tonumber(countString:match(" x(%d+)"))) or 1
-        local cost, tradeQuantity = addon.ItemCraftingCost(id, quantity)
+        if not bankItem and title and not (issecretvalue and issecretvalue(title))
+            and itemName and title ~= itemName then return end
+        local cost, producedQuantity = addon.ItemCraftingCost(id, 1)
         if cost then
-            if tradeQuantity then countString = Auctionator.Utilities.CreateCountString(tradeQuantity) end
-            local money = Auctionator.Utilities.CreatePaddedMoneyString(math.floor(cost + 0.5))
+            countString = Auctionator.Utilities.CreateCountString(1)
+            local money = Auctionator.Utilities.CreatePaddedMoneyString(math.floor(cost / producedQuantity + 0.5))
             tooltip:AddDoubleLine(L.CRAFT_COMPARE_TOTAL .. countString, WHITE_FONT_COLOR:WrapTextInColorCode(money))
         end
     end)
@@ -178,6 +188,7 @@ function addon.ShowTradeItemTooltip(tooltip, owner, id)
     explicitItem = nil
     local data = C_TooltipInfo and C_TooltipInfo.GetItemByID and C_TooltipInfo.GetItemByID(id)
     addTradeLines(tooltip, id, data)
+    addon.AddSalesItemTooltip(tooltip, id)
     tooltip:Show()
 end
 
@@ -195,6 +206,14 @@ local function onItem(tooltip, data)
         end
     end
     if not id then return end
+    local primary = tooltip.GetPrimaryTooltipData and tooltip:GetPrimaryTooltipData()
+    local primaryID = primary and addon.Positive(primary.id)
+    if not primaryID or primaryID == id then addon.AddSalesItemTooltip(tooltip, id) end
+    if addon.preferences.itemCraftingCosts and addon.boundCraftingRecipes[id]
+        and select(14, C_Item.GetItemInfo(id)) == 1 and not isCraftingMaterial(id) then
+        local cost, producedQuantity = addon.ItemCraftingCost(id, 1)
+        if cost then addon.TooltipValue(tooltip, L.CRAFT_COMPARE_TOTAL, addon.Money(cost / producedQuantity)) end
+    end
     if not (addon.tradeCrates[id] or addon.tradeWrits[id]) then
         local owner = tooltip:GetOwner()
         local historyHint = tooltip == GameTooltip and addon.preferences.itemHistoryHint
