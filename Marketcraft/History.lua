@@ -18,6 +18,28 @@ frame:SetBackdropBorderColor(0.35, 0.48, 0.55)
 frame:Hide()
 tinsert(UISpecialFrames, "MarketcraftPriceHistory")
 
+local function enableHistoryEscape(self)
+    if InCombatLockdown() then
+        self:EnableKeyboard(false)
+        return
+    end
+    self:SetPropagateKeyboardInput(true)
+    self:EnableKeyboard(true)
+end
+
+frame:HookScript("OnShow", enableHistoryEscape)
+frame:RegisterEvent("PLAYER_REGEN_ENABLED")
+frame:SetScript("OnEvent", function(self)
+    if self:IsShown() then enableHistoryEscape(self) end
+end)
+frame:SetScript("OnKeyDown", function(self, key)
+    if InCombatLockdown() then return end
+    if key == "ESCAPE" and AuctionHouseFrame and AuctionHouseFrame:IsVisible() then
+        self:SetPropagateKeyboardInput(false)
+        self:Hide()
+    end
+end)
+
 function addon.ShowPriceAlertMessage(id, notice)
     local prefs = addon.preferences
     local sound = prefs.priceAlertWarningSound and SOUNDKIT and SOUNDKIT.RAID_WARNING
@@ -64,6 +86,22 @@ scanPriceText:ClearAllPoints()
 scanPriceText:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -40, -18)
 scanPriceText:SetJustifyH("RIGHT")
 scanPriceText:SetWordWrap(false)
+local searchPriceHover = CreateFrame("Frame", nil, frame)
+searchPriceHover:SetPoint("TOPRIGHT", scanPriceText, "TOPRIGHT")
+searchPriceHover:EnableMouse(true)
+searchPriceHover:Hide()
+searchPriceHover:SetScript("OnEnter", function(self)
+    if not addon.preferences.historyTooltips then return end
+    GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+    GameTooltip:AddLine(L.LAST_SEARCH_PRICE)
+    addon.TooltipHint(GameTooltip, L.LAST_SEARCH_PRICE_TOOLTIP)
+    GameTooltip:Show()
+end)
+local function hideSearchPriceTooltip(self)
+    if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+end
+searchPriceHover:SetScript("OnLeave", hideSearchPriceTooltip)
+searchPriceHover:SetScript("OnHide", hideSearchPriceTooltip)
 local recommendationText = label("GameFontHighlightSmall", 0, 0, 270)
 recommendationText:ClearAllPoints()
 recommendationText:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -40, -36)
@@ -479,9 +517,10 @@ craftHover:SetScript("OnEnter", function(self)
     if not addon.preferences.historyTooltips or not craftComparison then return end
     GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
     GameTooltip:AddLine(L.CRAFT_COMPARE_LABEL)
-    addon.TooltipValue(GameTooltip, L.CRAFT_COMPARE_AUCTION, addon.Money(craftComparison.buy))
-    addon.TooltipValue(GameTooltip, L.CRAFT_COMPARE_TOTAL,
-        addon.Money(craftComparison.cost))
+    local quantity = craftComparison.quantity
+    local suffix = quantity > 1 and (" ×%d"):format(quantity) or ""
+    addon.TooltipValue(GameTooltip, L.CRAFT_COMPARE_AUCTION .. suffix, addon.Money(craftComparison.buy))
+    addon.TooltipValue(GameTooltip, L.CRAFT_COMPARE_TOTAL .. suffix, addon.Money(craftComparison.cost))
     local difference = craftComparison.buy - craftComparison.cost
     local sign = difference < 0 and "-" or difference > 0 and "+" or ""
     addon.TooltipValue(GameTooltip, L.DEVIATION, sign .. addon.Money(math.abs(difference)))
@@ -590,7 +629,10 @@ function addon.RefreshHistory()
     scanPriceText:SetText(scanPrice and (priceLabel .. ": " .. addon.WholeMoney(scanPrice))
         or source == "search" and L.SEARCH_NO_BUYOUT
         or quoteAt and L.NO_BUYOUT or L.NO_CURRENT_PRICES)
-    local leftHeaderWidth = 565 - math.min(320, scanPriceText:GetStringWidth())
+    local priceWidth = math.min(320, scanPriceText:GetStringWidth())
+    searchPriceHover:SetSize(priceWidth, 16)
+    searchPriceHover:SetShown(source == "search" and scanPrice ~= nil and addon.preferences.historyTooltips)
+    local leftHeaderWidth = 565 - priceWidth
     title:SetWidth(leftHeaderWidth)
     itemIcon:SetTexture(addon.ItemIcon(item))
     local name = addon.ShortItemName(item)

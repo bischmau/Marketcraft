@@ -2,7 +2,7 @@ local _, addon = ...
 addon.raidWarningDuration = {minimum = 4, maximum = 15, default = 6}
 local warning = addon.raidWarningDuration
 local defaults = {
-    language = "auto", startTab = "last", openMarketcraftOnAH = false, dateFormat = "auto", timeFormat = "24h",
+    language = "auto", startTab = "last", openMarketcraftOnAH = false, showSalesTab = true, dateFormat = "auto", timeFormat = "24h",
     showArchive = true, useArchiveForRecommendations = true,
     comparisonPeriod = "standard",
     favoriteBuyOnly = false, useBagMaterials = false,
@@ -15,7 +15,7 @@ local defaults = {
     priceAlertResetOnTrigger = true,
     itemPriceAlertHint = true,
     showCraftComparison = true, showItemUses = true, itemCraftingCosts = true,
-    itemHistoryHint = true, firstScan = false, priceTimes = false, dailyAverage = false,
+    itemHistoryHint = true, itemAuctionQuantities = false, firstScan = false, priceTimes = false, dailyAverage = false,
     showRecipeUses = true, showSpellUses = true, showWritUses = true,
     showCrateUses = true, showDarkmoonUses = true,
     wickRatio = 250, historyVendorRange = 10,

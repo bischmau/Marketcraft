@@ -1,17 +1,26 @@
 local _, addon = ...
 local L = addon.L
 local panel, scanPercent, scanButton, fallbackTab, emptyState
-local mode, page = "recipes", 1
-local rows, headers = {}, {}
-local sorting = {recipes = {column = 6, ascending = false}, favorites = {column = 5, ascending = true}}
+local mode = "recipes"
+local headers = {}
+local sorting = {recipes = {column = 6, ascending = false}, favorites = {column = 5, ascending = true}, alerts = {column = 2, ascending = true}}
 local sortFields = {
     recipes = {"name", "available", "cost", "price", "cut", "net"},
     favorites = {"name", "available", "price", "typical", "delta", "guidance"},
+    alerts = {"name", "shortAlertStatus", "price", "alertTarget", "triggerPrice", "typical"},
 }
-local professionButton, switchRecipes, switchFavorites, stamp, hint, pageLabel, search, previous, following
+local professionButton, switchRecipes, switchFavorites, stamp, hint, search
 local buyOnlyCheck, alertFilterButton
 local showAlerts = false
-local pageSize = 13
+local function tableMode()
+    return mode == "favorites" and showAlerts and "alerts" or mode
+end
+local visibleRows = 14
+local scrollPositions, scrollResets = {}, {}
+local listScrollBox, listScrollBar, renderedView
+local visibleSearchTimer, renderedRows, lastPriceRefresh
+local autoRefreshInterval = 5 * 60
+local rowHeight = 24
 local firstRowTop = 97
 local shortProfessionNames = {
     ["Leatherworking"] = "Leatherw.",
@@ -47,6 +56,39 @@ local function button(text, x, y, width, click)
     return b
 end
 
+local function refreshVisiblePrices(allRows)
+    if not panel:IsVisible() then return end
+    local ids, seen = {}, {}
+    local function add(id)
+        if id and id > 0 and not seen[id] then
+            seen[id] = true
+            ids[#ids + 1] = id
+        end
+    end
+    local recipes = {}
+    local function collect(row)
+        add(row.id)
+        if row.recipe then recipes[#recipes + 1] = row.recipe end
+    end
+    if allRows then
+        for _, row in ipairs(renderedRows or {}) do collect(row) end
+    else
+        listScrollBox:ForEachFrame(function(widget)
+            if widget.row and widget:IsVisible() then collect(widget.row) end
+        end)
+    end
+    for _, recipe in ipairs(recipes) do
+        for id in pairs(recipe.ingredients or {}) do add(id) end
+    end
+    if addon.SearchVisiblePrices(ids) then lastPriceRefresh = GetTime() end
+end
+
+local function autoRefreshPrices(allRows)
+    if not lastPriceRefresh or GetTime() - lastPriceRefresh >= autoRefreshInterval then
+        refreshVisiblePrices(allRows)
+    end
+end
+
 local function professionals()
     local names = addon.LearnedCraftingProfessions()
     local ids = {}
@@ -65,7 +107,7 @@ function addon.CycleProfession()
             break
         end
     end
-    page = 1
+    scrollResets[tableMode()] = true
     addon.Refresh()
     return names[addon.char.primary]
 end
@@ -115,7 +157,7 @@ local function favoriteRows(query)
         if name:lower():find(query, 1, true) or fullName:lower():find(query, 1, true) then
             local price, available, typical, guidance, delta, days, quoteAt, target, period = addon.FavoriteQuote(id)
             if not showAlerts and addon.IsFavoriteVariant(favorite) then guidance, delta = L.BASE_VARIANT, nil end
-            if not addon.preferences.favoriteBuyOnly or (guidance == L.BUY and days and days >= 5) then
+            if showAlerts or not addon.preferences.favoriteBuyOnly or (guidance == L.BUY and days and days >= 5) then
                 local active = showAlerts and addon.PriceAlert(id)
                 local notice = showAlerts and addon.PriceAlertNotice(id)
                 local status = notice and (active and L.FAVORITE_ALERT_BOTH or L.PRICE_ALERT_TRIGGERED)
@@ -123,6 +165,9 @@ local function favoriteRows(query)
                 list[#list + 1] = {id = id, name = name, price = price, available = available,
                     typical = typical, guidance = guidance, delta = delta, days = days, quoteAt = quoteAt,
                     target = target, medianPeriod = period, favoriteKey = key, alertStatus = status,
+                    alertTarget = active and active.target or notice and notice.target,
+                    triggerPrice = notice and notice.price,
+                    alertBelow = active and active.direction == "below" or not active and notice and notice.below,
                     shortAlertStatus = notice and (active and L.FAVORITE_ALERT_BOTH_SHORT or L.FAVORITE_ALERT_HIT_SHORT)
                         or active and L.FAVORITE_ALERT_ACTIVE_SHORT}
             end
@@ -132,9 +177,9 @@ local function favoriteRows(query)
 end
 
 local function sortRows(list)
-    local state = sorting[mode]
-    local field = mode == "favorites" and showAlerts and state.column == 2 and "shortAlertStatus"
-        or sortFields[mode][state.column]
+    local view = tableMode()
+    local state = sorting[view]
+    local field = sortFields[view][state.column]
     local function value(row)
         local result = field == "name" and row.name or (row.quote or row)[field]
         if type(result) == "string" then return result:lower() end
@@ -215,7 +260,9 @@ local function refreshProfessionSummary()
                 addon.TooltipValue(GameTooltip, L.DEPOSIT, summary.depositAmount:GetText())
             end
             for i, key in ipairs(quoteKeys) do
-                addon.TooltipValue(GameTooltip, L[key], summary.amounts[i]:GetText())
+                if i == 1 or not summary.materialOnly then
+                    addon.TooltipValue(GameTooltip, L[key], summary.amounts[i]:GetText())
+                end
             end
             if summary.notice:IsShown() then GameTooltip:AddLine(summary.notice:GetText(), 0.90, 0.74, 0.46, true) end
             GameTooltip:Show()
@@ -226,7 +273,7 @@ local function refreshProfessionSummary()
         compact:SetScript("OnLeave", hideCompactTooltip)
         compact:SetScript("OnHide", hideCompactTooltip)
         summary.compact = compact
-        summary.amounts = {}
+        summary.amounts, summary.labels = {}, {}
         summary.depositLabel = label(summary, "GameFontNormal", 0, 15, 95)
         summary.depositLabel:SetText(L.DEPOSIT)
         summary.depositAmount = label(summary, "GameFontHighlight", 95, 15, 110, "RIGHT")
@@ -234,13 +281,15 @@ local function refreshProfessionSummary()
         summary.notice:SetTextColor(0.90, 0.74, 0.46)
         for i, key in ipairs(quoteKeys) do
             local y = -(i - 1) * 15 - (i == 4 and 3 or 0)
-            label(summary, "GameFontNormal", 0, y, 95):SetText(L[key])
+            summary.labels[i] = label(summary, "GameFontNormal", 0, y, 95)
+            summary.labels[i]:SetText(L[key])
             summary.amounts[i] = label(summary, "GameFontHighlight", 95, y, 110, "RIGHT")
         end
         local divider = summary:CreateTexture(nil, "ARTWORK")
         divider:SetColorTexture(0.65, 0.58, 0.45, 0.45)
         divider:SetSize(110, 1)
         divider:SetPoint("TOPRIGHT", 0, -44)
+        summary.divider = divider
         professionSummary = summary
         if form.Init then
             hooksecurefunc(form, "Init", function()
@@ -263,11 +312,20 @@ local function refreshProfessionSummary()
         return
     end
     local recipe = addon.ReadProfessionRecipe(recipeID)
+    if not recipe and info.isEnchantingRecipe then recipe = {yield = 1} end
     local quote = recipe and addon.RecipeQuote(recipe, recipeID, form) or {}
+    local materialOnly = info.isEnchantingRecipe and not quote.price
+    professionSummary.materialOnly = materialOnly
+    professionSummary:SetHeight(materialOnly and 18 or 61)
+    professionSummary.divider:SetShown(not materialOnly)
+    for i = 2, #quoteKeys do
+        professionSummary.labels[i]:SetShown(not materialOnly)
+        professionSummary.amounts[i]:SetShown(not materialOnly)
+    end
     for i, amount in ipairs(recipeAmounts(quote)) do
         professionSummary.amounts[i]:SetText(amount)
     end
-    local showDeposit = addon.preferences.depositDuration ~= 0
+    local showDeposit = not materialOnly and addon.preferences.depositDuration ~= 0
     professionSummary.depositLabel:SetShown(showDeposit)
     professionSummary.depositAmount:SetShown(showDeposit)
     if showDeposit then
@@ -275,15 +333,8 @@ local function refreshProfessionSummary()
     end
     local noticeText
     local minimum = minimumRecipeProfit() * 100
-    if quote.vendor and quote.vendor > 0 and auctionBeatsVendor(quote, quote.yield or recipe.yield) == false then
-        noticeText = L.RECIPE_PREFER_VENDOR
-    end
-    if not noticeText and quote.net then
-        if quote.net <= 0 then
-            noticeText = L.RECIPE_NO_CRAFT_PROFIT
-        elseif quote.net < minimum then
-            noticeText = L.RECIPE_BELOW_MINIMUM:format(addon.Money(minimum))
-        end
+    if not materialOnly and quote.net and quote.net > 0 and quote.net < minimum then
+        noticeText = L.RECIPE_BELOW_MINIMUM:format(addon.Money(minimum))
     end
     local notice = professionSummary.notice
     notice:ClearAllPoints()
@@ -307,7 +358,23 @@ local function refreshProfessionSummary()
     if x and y and overlapsProfessionContent(form, x, y, x + width, y + height + extraTop + 3) then
         summary:Hide()
         compact:ClearAllPoints()
-        if overlapsProfessionContent(form, x, y, x + width, y + 20) then
+        compact.caption:SetJustifyH("RIGHT")
+        local auctionatorBlock = AuctionatorCraftingInfoProfessionsFrame
+        local auctionatorBottom = auctionatorBlock and auctionatorBlock:IsShown() and auctionatorBlock:GetBottom()
+        local formBottom = form:GetBottom()
+        if info.isEnchantingRecipe and auctionatorBottom and formBottom and auctionatorBottom - formBottom >= 20 then
+            compact:SetWidth(width)
+            compact.caption:SetWidth(width)
+            compact:SetPoint("TOPLEFT", auctionatorBlock, "BOTTOMLEFT", 0, -2)
+            compact.caption:SetJustifyH("LEFT")
+            if materialOnly then
+                compact.caption:SetText(L.MATERIAL_COST .. "  " .. addon.Money(quote.cost))
+                compact.caption:SetTextColor(1, 1, 1)
+            else
+                compact.caption:SetText(L.RECIPE_PROFIT .. "  " .. profit:GetText())
+                compact.caption:SetTextColor(profit:GetTextColor())
+            end
+        elseif overlapsProfessionContent(form, x, y, x + width, y + 20) then
             local output = form.OutputIcon or form.TrackRecipeCheckbox
             compact:SetWidth(24)
             compact.caption:SetWidth(24)
@@ -324,7 +391,8 @@ local function refreshProfessionSummary()
             compact:SetWidth(width)
             compact.caption:SetWidth(width)
             compact:SetPoint("BOTTOMLEFT", summary, "BOTTOMLEFT")
-            compact.caption:SetText(L.RECIPE_PROFIT .. "  " .. profit:GetText())
+            compact.caption:SetText((materialOnly and L.MATERIAL_COST or L.RECIPE_PROFIT)
+                .. "  " .. (materialOnly and addon.Money(quote.cost) or profit:GetText()))
             compact.caption:SetTextColor(profit:GetTextColor())
         end
         compact:Show()
@@ -393,6 +461,8 @@ local function details(button)
     else
         if row.alertStatus then
             GameTooltip:AddLine(row.alertStatus)
+            if row.alertTarget then addon.TooltipValue(GameTooltip, L.PRICE_ALERT_TARGET_PRICE, money(row.alertTarget)) end
+            if row.triggerPrice then addon.TooltipValue(GameTooltip, L.ALERT_TRIGGER_PRICE, money(row.triggerPrice)) end
         elseif row.guidance == L.BUY_FROM_VENDOR then
             GameTooltip:AddLine(L.VENDOR_CHEAPER_REASON)
         else
@@ -427,7 +497,33 @@ function addon.RefreshFavoriteAlerts()
     if showAlerts and mode == "favorites" and panel and panel:IsVisible() then addon.Refresh() end
 end
 
+local function populateListRow(widget, row)
+    widget.row = row
+    local showRecipes = mode == "recipes"
+    local money = addon.Money
+    local values
+    if showRecipes then
+        local q = row.quote
+        values = {row.name, addon.FormatQuantity(q.available), q.cost == 0 and "0" or money(q.cost), money(q.price) .. (row.stackDeal and L.PER_STACK or ""), money(q.cut),
+            money(q.net)}
+    elseif showAlerts then
+        local target = row.alertTarget and ((row.alertBelow and "< " or "> ") .. money(row.alertTarget)) or "—"
+        values = {row.name, row.shortAlertStatus or "—", money(row.price), target, money(row.triggerPrice),
+            addon.WholeMoney(row.typical)}
+    else
+        values = {row.name, addon.FormatQuantity(row.available),
+            money(row.price), addon.WholeMoney(row.typical), row.delta and addon.FormatPriceDeviation(row.delta) or "—",
+            addon.RecommendationLabel(row.guidance, row.days)}
+    end
+    local recipeIcon = row.recipe and (row.recipe.icon
+        or (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(row.recipeID)))
+    widget.icon:SetTexture(recipeIcon or addon.ItemIcon(row.id))
+    widget.fields[1]:SetTextColor(addon.QualityColor(row.id))
+    for col, field in ipairs(widget.fields) do field:SetText(values[col]) end
+end
+
 function addon.Refresh()
+    addon.UpdateSalesTabVisibility()
     addon.RefreshHistory()
     refreshProfessionSummary()
     if not panel or not panel:IsVisible() then return end
@@ -449,17 +545,18 @@ function addon.Refresh()
     switchFavorites:SetEnabled(showRecipes)
     local query = strtrim(search:GetText()):lower()
     local threshold = minimumRecipeProfit()
-    buyOnlyCheck:SetShown(not showRecipes)
+    buyOnlyCheck:SetShown(not showRecipes and not showAlerts)
     alertFilterButton:SetShown(not showRecipes)
-    alertFilterButton:SetChecked(showAlerts)
-    alertFilterButton.glow:SetShown(showAlerts)
+    if showAlerts then alertFilterButton:LockHighlight()
+    else alertFilterButton:UnlockHighlight() end
     buyOnlyCheck:SetChecked(addon.preferences.favoriteBuyOnly)
     local list = supported and (showRecipes and recipeRows(query, threshold * 100) or favoriteRows(query)) or {}
     local captions = showRecipes and {L.RECIPE, L.QUANTITY, L.MATERIAL_COST, L.UNIT_SALE_PRICE, L.CUT, L.PROFIT}
-        or {showAlerts and L.FAVORITE_ALERT_ITEM or L.FAVORITE, showAlerts and L.FAVORITE_ALERT_STATUS or L.QUANTITY,
-            L.UNIT_SALE_PRICE, L.PREVIOUS_MEDIAN, L.DEVIATION, L.RECOMMENDATION_COLUMN}
+        or showAlerts and {L.FAVORITE_ALERT_ITEM, L.FAVORITE_ALERT_STATUS, L.UNIT_SALE_PRICE,
+            L.ALERT_TARGET_COLUMN, L.ALERT_TRIGGER_PRICE, L.PREVIOUS_MEDIAN}
+        or {L.FAVORITE, L.QUANTITY, L.UNIT_SALE_PRICE, L.PREVIOUS_MEDIAN, L.DEVIATION, L.RECOMMENDATION_COLUMN}
     sortRows(list)
-    local active = sorting[mode]
+    local active = sorting[tableMode()]
     for i, header in ipairs(headers) do
         local sorted = i == active.column
         header.caption:SetWidth(header.columnWidth - (sorted and 13 or 0))
@@ -473,34 +570,24 @@ function addon.Refresh()
         end
         header.arrow:SetShown(sorted)
     end
-    local pages = math.max(1, math.ceil(#list / pageSize))
-    page = math.max(1, math.min(pages, page))
-    pageLabel:SetText(("%d / %d"):format(page, pages))
-    previous:SetEnabled(page > 1)
-    following:SetEnabled(page < pages)
-    for i, widget in ipairs(rows) do
-        local row = list[(page - 1) * pageSize + i]
-        widget.row = row
-        widget:SetShown(row ~= nil)
-        if row then
-            local money = addon.Money
-            local values
-            if showRecipes then
-                local q = row.quote
-                values = {row.name, addon.FormatQuantity(q.available), q.cost == 0 and "0" or money(q.cost), money(q.price) .. (row.stackDeal and L.PER_STACK or ""), money(q.cut),
-                    money(q.net)}
-            else
-                values = {row.name, showAlerts and (row.shortAlertStatus or "—") or addon.FormatQuantity(row.available),
-                    money(row.price), addon.WholeMoney(row.typical), row.delta and addon.FormatPriceDeviation(row.delta) or "—",
-                    addon.RecommendationLabel(row.guidance, row.days)}
-            end
-            local recipeIcon = row.recipe and (row.recipe.icon
-                or (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(row.recipeID)))
-            widget.icon:SetTexture(recipeIcon or addon.ItemIcon(row.id))
-            widget.fields[1]:SetTextColor(addon.QualityColor(row.id))
-            for col, field in ipairs(widget.fields) do field:SetText(values[col]) end
-        end
+    local view = tableMode()
+    if renderedView and not scrollResets[renderedView] then
+        scrollPositions[renderedView] = listScrollBox:GetScrollPercentage()
     end
+    local reset = scrollResets[view]
+    local retain = renderedView == view and not reset
+    renderedView, scrollResets[view] = view, nil
+    renderedRows = list
+    local provider = CreateDataProvider()
+    for i, row in ipairs(list) do
+        row.listIndex = i
+        provider:Insert(row)
+    end
+    listScrollBox:SetDataProvider(provider, retain)
+    if not retain then
+        listScrollBox:SetScrollPercentage(not reset and scrollPositions[view] or 0)
+    end
+    listScrollBar:SetShown(#list > visibleRows)
     local message, emptyMessage
     if showRecipes then
         message = L.RECIPE_THRESHOLD:format(threshold)
@@ -516,8 +603,7 @@ function addon.Refresh()
     else
         message = showAlerts and L.FAVORITE_ALERT_SCOPE or addon.RecommendationRule()
         if #list == 0 and showAlerts then
-            emptyMessage = addon.preferences.favoriteBuyOnly and L.NO_FAVORITE_BUY_MATCH
-                or query ~= "" and L.NO_FAVORITE_MATCH or L.FAVORITE_ALERT_EMPTY
+            emptyMessage = query ~= "" and L.NO_FAVORITE_MATCH or L.FAVORITE_ALERT_EMPTY
         elseif #list == 0 then
             if next(addon.char.favorites) then
                 emptyMessage = addon.preferences.favoriteBuyOnly and L.NO_FAVORITE_BUY_MATCH or L.NO_FAVORITE_MATCH
@@ -541,14 +627,16 @@ function addon.AttachTab()
     background:SetAllPoints()
     background:SetColorTexture(0.055, 0.075, 0.10, 0.98)
     local function switch(value)
-        mode, page = value, 1
+        local changed = mode ~= value
+        mode = value
         addon.char.lastTab = value
         search:SetText("")
         addon.Refresh()
+        if changed then autoRefreshPrices(true) end
     end
     switchRecipes = button(L.RECIPES, 10, -10, 84, function() switch("recipes") end)
     switchFavorites = button(L.FAVORITES, 97, -10, 90, function() switch("favorites") end)
-    professionButton = button("", 194, -10, 112, addon.CycleProfession)
+    professionButton = button("", 194, -10, switchFavorites:GetWidth(), addon.CycleProfession)
     if professionButton.SetMotionScriptsWhileDisabled then
         professionButton:SetMotionScriptsWhileDisabled(true)
     end
@@ -578,7 +666,7 @@ function addon.AttachTab()
     search:SetPoint("TOPLEFT", 209, -10)
     search:SetAutoFocus(false)
     search:SetMaxLetters(80)
-    search:SetScript("OnTextChanged", function() page = 1; addon.Refresh() end)
+    search:SetScript("OnTextChanged", function() scrollResets[tableMode()] = true; addon.Refresh() end)
     search:SetScript("OnEscapePressed", search.ClearFocus)
     search:SetScript("OnEnterPressed", search.ClearFocus)
     local searchLabel = label(search, "GameFontDisableSmall", 5, -7, 171)
@@ -593,39 +681,22 @@ function addon.AttachTab()
     buyOnlyLabel:SetText(L.FAVORITE_BUY_SHORT)
     buyOnlyCheck:SetScript("OnClick", function(self)
         addon.preferences.favoriteBuyOnly = not not self:GetChecked()
-        page = 1
+        scrollResets[tableMode()] = true
         addon.Refresh()
     end)
     buyOnlyCheck:Hide()
-    alertFilterButton = CreateFrame("CheckButton", nil, panel)
-    alertFilterButton:SetSize(22, 22)
-    alertFilterButton:SetNormalTexture(addon.priceAlertBellTexture)
-    alertFilterButton:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-    local alertGlow = alertFilterButton:CreateTexture(nil, "OVERLAY")
-    alertGlow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
-    alertGlow:SetPoint("CENTER")
-    alertGlow:SetSize(30, 30)
-    alertGlow:SetBlendMode("ADD")
-    alertGlow:SetVertexColor(0.35, 0.85, 0.38, 0.58)
-    alertGlow:Hide()
-    alertFilterButton.glow = alertGlow
-    alertFilterButton:SetScript("OnClick", function(self)
-        showAlerts = not not self:GetChecked()
-        page = 1
+    alertFilterButton = button(L.ALERTS_BUTTON, 0, 0, professionButton:GetWidth(), function()
+        showAlerts = not showAlerts
         addon.Refresh()
+        autoRefreshPrices(true)
     end)
-    alertFilterButton:SetScript("OnEnter", function(self)
-        showButtonTooltip(self, L.FAVORITE_ALERT_TOOLTIP)
-    end)
-    alertFilterButton:SetScript("OnLeave", hideProfessionTooltip)
-    alertFilterButton:SetScript("OnHide", hideProfessionTooltip)
     alertFilterButton:Hide()
     stamp = label(panel, "GameFontHighlightSmall", 13, -45, 570)
     local function scan(kind)
         local warning = addon.RequestScan(kind)
         if warning then hint:SetText(warning) end
     end
-    scanButton = button("Scan", 0, 0, 105, function() scan("slow") end)
+    scanButton = button("Scan", 0, 0, switchFavorites:GetWidth(), function() scan("slow") end)
     scanButton:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         local market = addon.Market()
@@ -655,8 +726,17 @@ function addon.AttachTab()
         if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end)
     scanButton:ClearAllPoints()
-    scanButton:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -10, -10)
-    alertFilterButton:SetPoint("RIGHT", scanButton, "LEFT", -10, 0)
+    scanButton:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -37, -10)
+    local refreshButton = CreateFrame("Button", nil, panel, "RefreshButtonTemplate")
+    refreshButton:SetSize(24, scanButton:GetHeight())
+    refreshButton:SetPoint("LEFT", scanButton, "RIGHT", 5, 0)
+    refreshButton:SetScript("OnClick", function()
+        addon.Refresh()
+        refreshVisiblePrices(true)
+    end)
+    alertFilterButton:SetHeight(scanButton:GetHeight())
+    alertFilterButton:ClearAllPoints()
+    alertFilterButton:SetPoint("RIGHT", scanButton, "LEFT", -8, 0)
     scanPercent = label(panel, "GameFontHighlight", 0, 0, 105, "CENTER")
     scanPercent:ClearAllPoints()
     scanPercent:SetPoint("TOP", scanButton, "BOTTOM", 0, -3)
@@ -678,14 +758,14 @@ function addon.AttachTab()
         header.arrow:SetSize(9, 8)
         header.arrow:Hide()
         header:SetScript("OnClick", function()
-            local state = sorting[mode]
+            local state = sorting[tableMode()]
             if state.column == column then state.ascending = not state.ascending
             else
                 state.column = column
-                local field = sortFields[mode][column]
+                local field = sortFields[tableMode()][column]
                 state.ascending = field == "name" or field == "guidance"
             end
-            page = 1
+            scrollResets[tableMode()] = true
             addon.Refresh()
         end)
         headers[i] = header
@@ -720,14 +800,10 @@ function addon.AttachTab()
         row.tooltipEntry, row.tooltipRegion = nil, nil
         if GameTooltip:IsOwned(row) then GameTooltip:Hide() end
     end
-    for i = 1, pageSize do
-        local row = CreateFrame("Button", nil, panel)
-        row:SetPoint("TOPLEFT", 0, -firstRowTop - (i - 1) * 24)
-        row:SetPoint("RIGHT", panel, "RIGHT")
-        row:SetHeight(24)
-        local shade = row:CreateTexture(nil, "BACKGROUND")
-        shade:SetAllPoints()
-        shade:SetColorTexture(0.55, 0.72, 0.8, i % 2 == 0 and 0.075 or 0.025)
+    local function initializeListRow(row)
+        row.shade = row:CreateTexture(nil, "BACKGROUND")
+        row.shade:SetAllPoints()
+        row:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight", "ADD")
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(16, 16)
         row.icon:SetPoint("TOPLEFT", positions[1], -4)
@@ -747,6 +823,10 @@ function addon.AttachTab()
                     else
                         addon.QueueTradeSearch(entry.id)
                     end
+                elseif mode == "favorites" and showAlerts and not IsAltKeyDown()
+                    and not IsShiftKeyDown() and not IsControlKeyDown() and addon.PriceAlertNotice(entry.id) then
+                    addon.AcknowledgePriceAlert(entry.id)
+                    addon.UpdatePriceAlertNotice(entry.id)
                 end
                 return
             end
@@ -768,12 +848,40 @@ function addon.AttachTab()
         end)
         row:SetScript("OnLeave", stopRowTooltip)
         row:SetScript("OnHide", stopRowTooltip)
-        rows[i] = row
     end
-    previous = button("<", 13, -360, 28, function() page = page - 1; addon.Refresh() end)
-    following = button(">", 98, -360, 28, function() page = page + 1; addon.Refresh() end)
-    pageLabel = label(panel, "GameFontHighlightSmall", 42, -366, 55, "CENTER")
-    hint = label(panel, "GameFontHighlightSmall", 142, -366, 550)
+    listScrollBox = CreateFrame("Frame", nil, panel, "WowScrollBoxList")
+    listScrollBox:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -firstRowTop)
+    listScrollBox:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -28, -firstRowTop)
+    listScrollBox:SetHeight(rowHeight * visibleRows)
+
+    listScrollBar = CreateFrame("EventFrame", nil, panel, "WowTrimScrollBar")
+    listScrollBar:SetScale(0.73)
+    listScrollBar:SetPoint("TOPLEFT", listScrollBox, "TOPRIGHT", 3, 0)
+    listScrollBar:SetPoint("BOTTOMLEFT", listScrollBox, "BOTTOMRIGHT", 3, 0)
+    local scrollView = CreateScrollBoxListLinearView()
+    scrollView:SetElementExtent(rowHeight)
+    scrollView:SetElementFactory(function(factory, entry)
+        factory("Button", function(row)
+            if not row.fields then initializeListRow(row) end
+            row.shade:SetColorTexture(0.55, 0.72, 0.8, entry.listIndex % 2 == 0 and 0.075 or 0.025)
+            row.icon:ClearAllPoints()
+            row.icon:SetPoint("LEFT", row, "LEFT", positions[1], 0)
+            for column, field in ipairs(row.fields) do
+                local inset = column == 1 and 21 or 0
+                field:SetWidth(sizes[column] - inset)
+                field:ClearAllPoints()
+                field:SetPoint("TOPLEFT", positions[column] + inset, -math.max(1, math.floor((rowHeight - 13) / 2)))
+            end
+            populateListRow(row, entry)
+        end)
+    end)
+    scrollView:SetElementResetter(function(row)
+        stopRowTooltip(row)
+        row.row = nil
+    end)
+    ScrollUtil.InitScrollBoxListWithScrollBar(listScrollBox, listScrollBar, scrollView)
+    listScrollBar:Hide()
+    hint = label(panel, "GameFontHighlightSmall", 13, -366, 680)
     emptyState = label(panel, "GameFontHighlight", 0, 0, 620, "CENTER")
     emptyState:ClearAllPoints()
     emptyState:SetPoint("CENTER", panel, "CENTER")
@@ -782,7 +890,7 @@ function addon.AttachTab()
         if width <= 56 or height <= 0 then return end
         local columnSpace = math.floor(width) - 56
         local x, remaining = 13, columnSpace
-        local sortedColumn = sorting[mode].column
+        local sortedColumn = sorting[tableMode()].column
         for i, header in ipairs(headers) do
             local columnWidth = i == #headers and remaining or math.floor(columnSpace * weights[i] / 100)
             positions[i], sizes[i] = x, columnWidth
@@ -794,53 +902,50 @@ function addon.AttachTab()
             header.caption:SetWidth(columnWidth - (i == sortedColumn and 13 or 0))
         end
         local footer = height - 31
-        local rowHeight = math.max(14, math.min(24, math.floor((footer - firstRowTop - 2) / pageSize)))
-        for i, row in ipairs(rows) do
-            row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", 0, -firstRowTop - (i - 1) * rowHeight)
-            row:SetPoint("RIGHT", panel, "RIGHT")
-            row:SetHeight(rowHeight)
-            row.icon:ClearAllPoints()
-            row.icon:SetPoint("LEFT", row, "LEFT", positions[1], 0)
-            for j, field in ipairs(row.fields) do
-                field:ClearAllPoints()
-                local inset = j == 1 and 21 or 0
-                field:SetWidth(sizes[j] - inset)
-                field:SetPoint("TOPLEFT", positions[j] + inset,
-                    -math.max(1, math.floor((rowHeight - 13) / 2)))
-            end
-        end
-        local footerWidgets = {{previous, 13, 0}, {following, 98, 0}, {pageLabel, 42, -6}, {hint, 142, -6}}
-        for _, entry in ipairs(footerWidgets) do
-            entry[1]:ClearAllPoints()
-            entry[1]:SetPoint("TOPLEFT", entry[2], -footer + entry[3])
-        end
+        rowHeight = math.max(14, math.min(24, math.floor((footer - firstRowTop - 2) / visibleRows)))
+        listScrollBox:SetHeight(rowHeight * visibleRows)
+        scrollView:SetElementExtent(rowHeight)
+        hint:ClearAllPoints()
+        hint:SetPoint("TOPLEFT", 13, -footer - 6)
     end
-    panel:SetScript("OnSizeChanged", layout)
+    panel:SetScript("OnSizeChanged", function()
+        layout()
+        if panel:IsVisible() then addon.Refresh() end
+    end)
     panel:SetScript("OnShow", function()
         local preferred = addon.preferences.startTab
         if preferred == "last" then preferred = addon.char.lastTab end
         preferred = preferred == "favorites" and "favorites" or "recipes"
         addon.char.lastTab = preferred
         if mode ~= preferred then
-            mode, page = preferred, 1
+            mode = preferred
             search:SetText("")
         end
         layout()
+        visibleSearchTimer = C_Timer.NewTicker(autoRefreshInterval, function() autoRefreshPrices(false) end)
         if addon.SyncFavorites then addon.SyncFavorites() end
         addon.Refresh()
         C_Timer.After(0, function()
             if panel:IsVisible() then addon.Refresh() end
         end)
     end)
+    panel:SetScript("OnHide", function()
+        if visibleSearchTimer then
+            visibleSearchTimer:Cancel()
+            visibleSearchTimer = nil
+        end
+        addon.CancelVisiblePriceSearch()
+    end)
     if tabs then
-        tabs:CreateTab("MarketcraftAnalysis", panel, "MC", "Marketcraft")
+        tabs:CreateTab("MarketcraftAnalysis", panel, "Marketcraft", "Marketcraft")
+        addon.AttachSalesTab(tabs)
         return
     end
     fallbackTab = CreateFrame("Button", nil, AuctionHouseFrame, "UIPanelButtonTemplate")
-    fallbackTab:SetSize(48, 23)
+    fallbackTab:SetSize(100, 23)
     fallbackTab:SetPoint("BOTTOMLEFT", AuctionHouseFrame, "TOPLEFT", 12, 0)
-    fallbackTab:SetText("MC")
+    fallbackTab:SetText("Marketcraft")
+    addon.AttachSalesTab(nil, fallbackTab, panel)
     fallbackTab:SetScript("OnClick", function() panel:SetShown(not panel:IsShown()) end)
     AuctionHouseFrame:HookScript("OnHide", function() panel:Hide() end)
 end
@@ -848,5 +953,3 @@ end
 function addon.OpenFallbackTab()
     if fallbackTab then panel:Show() end
 end
-
-

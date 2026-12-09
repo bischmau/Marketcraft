@@ -22,31 +22,37 @@ local function recipeLearned(id, professions)
     return info and info.learned == true
 end
 
-local function craftingCost(reagents, crafts, fullScanOnly)
+local function craftingCost(reagents, crafts, fullScanOnly, includeMaterials, preferRecipeBook)
     local ingredients = {}
     for reagent, amount in reagents:gmatch("(%d+):(%d+)") do
         local reagentID = tonumber(reagent)
         ingredients[reagentID] = (ingredients[reagentID] or 0) + tonumber(amount) * crafts
     end
-    return addon.MaterialCost({ingredients = ingredients}, false, fullScanOnly)
+    if preferRecipeBook then
+        local cost, materials = addon.RecipeBookMaterialCost(ingredients, includeMaterials)
+        if cost then return cost, true, materials end
+    end
+    return addon.MaterialCost({ingredients = ingredients}, false, fullScanOnly, includeMaterials)
 end
 
-function addon.ItemCraftingCost(id, quantity)
-    local tradeQuantity
+function addon.ItemCraftingCost(id, quantity, includeMaterials, preferRecipeBook)
     if id == 18042 then
         -- The repeatable NPC trade converts 200 Thorium Shells into 200 arrows.
         id = 15997
-        tradeQuantity = math.ceil(quantity / 200) * 200
-        quantity = tradeQuantity
+        quantity = math.ceil(quantity / 200) * 200
     end
-    local recipes = addon.craftComparisonRecipes[id]
+    local recipes = addon.craftComparisonRecipes[id] or addon.boundCraftingRecipes[id]
     if not recipes then return end
-    local best
+    local best, producedQuantity, bestMaterials
     for _, recipe in ipairs(recipes) do
-        local cost = craftingCost(recipe[3], math.ceil(quantity / recipe[2]))
-        if cost and (not best or cost < best) then best = cost end
+        local crafts = math.ceil(quantity / recipe[2])
+        local produced = crafts * recipe[2]
+        local cost, _, materials = craftingCost(recipe[3], crafts, nil, includeMaterials, preferRecipeBook)
+        if cost and (not best or cost < best or (cost == best and produced < producedQuantity)) then
+            best, producedQuantity, bestMaterials = cost, produced, materials
+        end
     end
-    return best, tradeQuantity
+    return best, producedQuantity, bestMaterials
 end
 
 function addon.CraftComparison(id)
@@ -69,7 +75,7 @@ function addon.CraftComparison(id)
                     local perItem = (buy - cost) / quantity
                     if not bestPerItem or perItem > bestPerItem then
                         bestPerItem = perItem
-                        best = {buy = buy, cost = cost}
+                        best = {buy = buy, cost = cost, quantity = quantity}
                     end
                 end
             end

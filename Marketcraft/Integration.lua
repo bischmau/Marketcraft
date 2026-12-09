@@ -541,7 +541,92 @@ local function queueRefresh()
     C_Timer.After(0.15, function()
         refreshPending = nil
         addon.Refresh()
+        addon.RefreshSales()
     end)
+end
+
+local visiblePriceSearch
+
+function addon.CancelVisiblePriceSearch()
+    visiblePriceSearch = nil
+end
+
+local function sendPriceBatch(search, retries)
+    if visiblePriceSearch ~= search then return end
+    local state = Auctionator and Auctionator.State
+    local fast = state and state.FullScanFrameRef
+    local slow = state and state.IncrementalScanFrameRef
+    if not addon.auctionOpen or InCombatLockdown() or not addon.IsFactionAuctionHouse(addon.lastHouse)
+        or scanHouses.replicate or scanHouses.browse or addon.ScanProgress()
+        or (fast and fast.inProgress) or (slow and slow.doingFullScan) then
+        addon.CancelVisiblePriceSearch()
+        return
+    end
+    if ah.IsThrottledMessageSystemReady and not ah.IsThrottledMessageSystemReady() then
+        if retries > 0 then
+            C_Timer.After(0.5, function() sendPriceBatch(search, retries - 1) end)
+        else
+            addon.CancelVisiblePriceSearch()
+        end
+        return
+    end
+
+    local keys, requested = {}, {}
+    local last = math.min(#search.ids, search.nextIndex + 99)
+    for index = search.nextIndex, last do
+        local id = search.ids[index]
+        keys[#keys + 1] = ah.MakeItemKey(id)
+        requested[id] = true
+    end
+    search.nextIndex = last + 1
+    search.items = requested
+    search.expires = GetTime() + 15
+    local ok = pcall(ah.SearchForItemKeys, keys, {})
+    if not ok then addon.CancelVisiblePriceSearch() end
+    return ok
+end
+
+function addon.SearchVisiblePrices(ids)
+    if visiblePriceSearch and GetTime() <= visiblePriceSearch.expires then return end
+    if #ids == 0 or not ah.SearchForItemKeys or not ah.MakeItemKey
+        or not ah.HasFullBrowseResults or not ah.GetBrowseResults then return end
+    local search = {ids = ids, nextIndex = 1, expires = GetTime() + 15}
+    visiblePriceSearch = search
+    return sendPriceBatch(search, 0)
+end
+
+local function captureVisiblePrices()
+    local search = visiblePriceSearch
+    if not search then return false end
+    if GetTime() > search.expires or scanHouses.replicate or scanHouses.browse or addon.ScanProgress() then
+        addon.CancelVisiblePriceSearch()
+        return false
+    end
+    if not search.items then return false end
+    if not ah.HasFullBrowseResults() then return true end
+
+    local prices, quantities = {}, {}
+    for _, row in ipairs(ah.GetBrowseResults() or {}) do
+        local key = row.itemKey
+        if key and search.items[key.itemID] then
+            local price = addon.Positive(row.minPrice)
+            local quantity = addon.Positive(row.totalQuantity)
+            if price and quantity then
+                local id = key.itemID
+                prices[id] = math.min(prices[id] or price, price)
+                quantities[id] = (quantities[id] or 0) + quantity
+            end
+        end
+    end
+    search.items = nil
+    for id, price in pairs(prices) do addon.RecordSearchQuote(id, price, quantities[id]) end
+    if search.nextIndex <= #search.ids then
+        search.expires = GetTime() + 15
+        C_Timer.After(0.5, function() sendPriceBatch(search, 10) end)
+    else
+        addon.CancelVisiblePriceSearch()
+    end
+    return true
 end
 
 local function captureBrowsePrice()
@@ -669,6 +754,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
             queueRefresh()
         end)
     elseif event == "AUCTION_HOUSE_CLOSED" then
+        addon.CancelVisiblePriceSearch()
         addon.auctionOpen = false
         addon.lastHouse = addon.playerHouse
         queuedTradeSearch = nil
@@ -701,7 +787,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         queueRefresh()
     elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
         addon.SyncFavorites(true)
-        captureBrowsePrice()
+        if not captureVisiblePrices() then captureBrowsePrice() end
         queueRefresh()
     else
         queueRefresh()
@@ -819,6 +905,46 @@ local function showScanStatus()
     if #lines > 0 then addon.ChatMessage(prefix .. table.concat(lines, "\n" .. addon.ChatIndent(prefix, 2))) end
 end
 
+local function itemNameKey(name)
+    return name:lower():gsub("Ä", "ä"):gsub("Ö", "ö"):gsub("Ü", "ü"):gsub("ẞ", "ß")
+end
+
+local function openHistoryByName(input)
+    if not addon.db then return end
+    local wanted = itemNameKey(input)
+    local matches, checked = {}, {}
+    local function collect(id)
+        if not id or checked[id] then return end
+        checked[id] = true
+        local name = C_Item.GetItemNameByID(id)
+        if name and itemNameKey(name) == wanted then matches[#matches + 1] = id end
+    end
+
+    local _, link = C_Item.GetItemInfo(input)
+    if type(link) == "string" and not (issecretvalue and issecretvalue(link)) then
+        collect(tonumber(link:match("item:(%d+)")))
+    end
+    for id in pairs(addon.Market().items) do collect(id) end
+    for _, favorite in pairs(addon.char.favorites or {}) do collect(favorite.itemID) end
+    for _, profession in pairs(addon.char.professions or {}) do
+        for _, recipe in pairs(profession.recipes or {}) do
+            collect(recipe.output)
+            for id in pairs(recipe.ingredients or {}) do collect(id) end
+        end
+    end
+    if #matches == 1 then
+        addon.OpenHistory(matches[1])
+    elseif #matches > 1 then
+        addon.ChatMessage(L.SLASH_ITEM_AMBIGUOUS:format(input), "MC -")
+        table.sort(matches)
+        for _, id in ipairs(matches) do
+            addon.ChatMessage(("%s · %d"):format(addon.Name(id), id))
+        end
+    else
+        addon.ChatMessage(L.SLASH_ITEM_NOT_FOUND:format(input), "MC -")
+    end
+end
+
 SLASH_MARKETCRAFT1 = "/mc"
 SlashCmdList.MARKETCRAFT = function(message)
     local input = strtrim(message)
@@ -839,6 +965,8 @@ SlashCmdList.MARKETCRAFT = function(message)
     if id then addon.OpenHistory(id)
     elseif command == "" and addon.settingsCategory and Settings.OpenToCategory then
         Settings.OpenToCategory(addon.settingsCategory:GetID())
+    elseif input ~= "" then
+        openHistoryByName(input)
     else
         addon.ChatMessage(L.SLASH_HELP, "MC -")
     end
