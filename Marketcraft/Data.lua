@@ -44,6 +44,11 @@ function addon.Money(value)
     return ("%s%d%s"):format(sign, copper, copperIcon)
 end
 
+function addon.QuoteMoney(value, estimated)
+    local money = addon.Money(value)
+    return value and estimated and addon.L.TRADE_STOCK_ESTIMATE:format(money) or money
+end
+
 addon.WholeMoney = addon.Money
 
 function addon.TooltipValue(tooltip, caption, value)
@@ -123,16 +128,36 @@ function addon.ShortItemName(id, name)
 end
 
 function addon.Init()
-    MarketcraftDB = MarketcraftDB or {}
+    if type(MarketcraftDB) ~= "table" then MarketcraftDB = {} end
     -- Keep this store independent from the old standalone scanner's data.
-    MarketcraftDB.auctionator = MarketcraftDB.auctionator or { markets = {}, characters = {} }
+    if type(MarketcraftDB.auctionator) ~= "table" then MarketcraftDB.auctionator = {} end
     local db = MarketcraftDB.auctionator
+    if type(db.markets) ~= "table" then db.markets = {} end
+    if type(db.characters) ~= "table" then db.characters = {} end
+    if type(db.auctionatorArchives) ~= "table" then db.auctionatorArchives = nil end
+    for marketKey, market in pairs(db.markets) do
+        if type(market) ~= "table" then
+            db.markets[marketKey] = nil
+        else
+            if type(market.items) ~= "table" then
+                market.items, market.at, market.scanSequence = {}, nil, nil
+            end
+            if not addon.Positive(market.at) then market.at, market.scanSequence = nil, nil end
+            if not addon.Positive(market.scanSequence) then market.scanSequence = nil end
+        end
+    end
     local region = GetCurrentRegion and GetCurrentRegion() or 0
     addon.regionRealm = region .. ":" .. GetRealmName()
     addon.playerHouse = UnitFactionGroup("player") or "Neutral"
     local key = UnitGUID("player") or (addon.regionRealm .. ":" .. UnitName("player"))
-    db.characters[key] = db.characters[key] or { professions = {}, favorites = {} }
+    if type(db.characters[key]) ~= "table" then db.characters[key] = {} end
     addon.char, addon.db = db.characters[key], db
+    for _, field in ipairs({"professions", "favorites"}) do
+        if type(addon.char[field]) ~= "table" then addon.char[field] = {} end
+    end
+    for _, field in ipairs({"sales", "auctionPurchases"}) do
+        if type(addon.char[field]) ~= "table" then addon.char[field] = nil end
+    end
     addon.char.alertRealm = addon.regionRealm
     addon.char.alertFaction = addon.playerHouse
     addon.lastHouse = addon.playerHouse

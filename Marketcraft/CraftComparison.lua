@@ -1,17 +1,5 @@
 local _, addon = ...
 
-local function auctionCost(price, available, tiers, quantity)
-    if not price or (available and available < quantity) then return end
-    if not tiers then return price * quantity end
-    local total = 0
-    for tierPrice, units in tiers:gmatch("([%d.]+),(%d+);") do
-        local take = math.min(quantity, tonumber(units))
-        total = total + tonumber(tierPrice) * take
-        quantity = quantity - take
-        if quantity == 0 then return total end
-    end
-end
-
 local function recipeLearned(id, professions)
     if IsPlayerSpell and IsPlayerSpell(id) then return true end
     for _, profession in pairs(professions or {}) do
@@ -28,11 +16,7 @@ local function craftingCost(reagents, crafts, fullScanOnly, includeMaterials, pr
         local reagentID = tonumber(reagent)
         ingredients[reagentID] = (ingredients[reagentID] or 0) + tonumber(amount) * crafts
     end
-    if preferRecipeBook then
-        local cost, materials = addon.RecipeBookMaterialCost(ingredients, includeMaterials)
-        if cost then return cost, true, materials end
-    end
-    return addon.MaterialCost({ingredients = ingredients}, false, fullScanOnly, includeMaterials)
+    return addon.MaterialCost({ingredients = ingredients}, false, fullScanOnly, includeMaterials, preferRecipeBook)
 end
 
 function addon.ItemCraftingCost(id, quantity, includeMaterials, preferRecipeBook)
@@ -43,16 +27,17 @@ function addon.ItemCraftingCost(id, quantity, includeMaterials, preferRecipeBook
     end
     local recipes = addon.craftComparisonRecipes[id] or addon.boundCraftingRecipes[id]
     if not recipes then return end
-    local best, producedQuantity, bestMaterials
+    local best, producedQuantity, bestMaterials, bestEstimated, limited
     for _, recipe in ipairs(recipes) do
         local crafts = math.ceil(quantity / recipe[2])
         local produced = crafts * recipe[2]
-        local cost, _, materials = craftingCost(recipe[3], crafts, nil, includeMaterials, preferRecipeBook)
+        local cost, estimated, materials, capped = craftingCost(recipe[3], crafts, nil, includeMaterials, preferRecipeBook)
+        limited = limited or capped
         if cost and (not best or cost < best or (cost == best and produced < producedQuantity)) then
-            best, producedQuantity, bestMaterials = cost, produced, materials
+            best, producedQuantity, bestMaterials, bestEstimated = cost, produced, materials, estimated
         end
     end
-    return best, producedQuantity, bestMaterials
+    return best, producedQuantity, bestMaterials, bestEstimated, limited
 end
 
 function addon.CraftComparison(id)
@@ -62,24 +47,26 @@ function addon.CraftComparison(id)
     if bindType == 1 or bindType == 4 then return end
 
     local professions = addon.char and addon.char.professions
-    local price, available, tiers = addon.ScanQuote(id)
-    local best, bestPerItem, hasRecipe
+    local best, bestPerItem, hasRecipe, limited
     for _, recipe in ipairs(recipes) do
         local recipeID, quantity, reagents = unpack(recipe)
         if not recipeLearned(recipeID, professions) then
             hasRecipe = true
-            local buy = auctionCost(price, available, tiers, quantity)
+            local buy, buyEstimate, capped = addon.ScanPurchaseCost(id, quantity)
+            limited = limited or capped
             if buy then
-                local cost = craftingCost(reagents, 1, true)
+                local cost, estimated, _, materialLimit = craftingCost(reagents, 1, true)
+                limited = limited or materialLimit
                 if cost then
                     local perItem = (buy - cost) / quantity
                     if not bestPerItem or perItem > bestPerItem then
                         bestPerItem = perItem
-                        best = {buy = buy, cost = cost, quantity = quantity}
+                        best = {buy = buy, cost = cost, quantity = quantity, buyEstimated = buyEstimate,
+                            estimated = estimated}
                     end
                 end
             end
         end
     end
-    return best, hasRecipe
+    return best, hasRecipe, limited
 end

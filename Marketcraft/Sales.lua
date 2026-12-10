@@ -379,23 +379,51 @@ local function anonymousInvoiceKey(key)
     return (key:gsub("^([^\031]*)\031[^\031]*\031", "%1\031\031", 1))
 end
 
-local function findInvoice(records, matched, fingerprint, expiry)
+local function indexInvoices(records, bounds)
+    local byKey = {}
+    if not bounds then return byKey end
+    for i, record in ipairs(records) do
+        if type(record.key) == "string" and type(record.expiry) == "number"
+            and record.expiry >= bounds.first - 10 and record.expiry <= bounds.last + 10 then
+            local key = anonymousInvoiceKey(record.key)
+            local bucket = byKey[key] or {}
+            byKey[key] = bucket
+            bucket[#bucket + 1] = i
+        end
+    end
+    return byKey
+end
+
+local function findInvoice(records, lookup, matched, fingerprint, expiry)
     local anonymous = anonymousInvoiceKey(fingerprint)
+    -- Recent invoices often match near the end. Build the index only once
+    -- repeated lookups have already traversed the equivalent of the ledger.
+    if not lookup.byKey and lookup.visited >= #records and #records > 0 then
+        lookup.byKey = indexInvoices(records, lookup.bounds)
+    end
+    local bucket = lookup.byKey and lookup.byKey[anonymous]
+    if lookup.byKey and not bucket then return end
+    local count = #(bucket or records)
     local fallback, closest
-    for i = #records, 1, -1 do
+    for index = count, 1, -1 do
+        local i = bucket and bucket[index] or index
         local record = records[i]
         if not matched[i] and record.key and record.expiry then
             local distance = math.abs(record.expiry - expiry)
             if distance <= 10 then
-                if record.key == fingerprint then return i end
+                if record.key == fingerprint then
+                    if not bucket then lookup.visited = lookup.visited + count - index + 1 end
+                    return i
+                end
                 local compatible = record.key == anonymous
-                    or (fingerprint == anonymous and anonymousInvoiceKey(record.key) == anonymous)
+                    or (fingerprint == anonymous and (bucket or anonymousInvoiceKey(record.key) == anonymous))
                 if compatible and (not closest or distance < closest) then
                     fallback, closest = i, distance
                 end
             end
         end
     end
+    if not bucket then lookup.visited = lookup.visited + count end
     -- Keep the complete identity when WoW fills in the counterparty later.
     if fallback and fingerprint ~= anonymous then records[fallback].key = fingerprint end
     return fallback
@@ -411,15 +439,24 @@ local function scanMailbox()
     local now = GetServerTime()
     local matched, matchedPurchases = {}, {}
     local changed
-    local invoices = {}
+    local invoices, expiryBounds = {}, {}
     for index = 1, count do
         local invoice, name, counterparty, bid, buyout, deposit, cut, _, _, _, quantity = GetInboxInvoiceInfo(index)
         if name and (invoice == "buyer" or invoice == "seller") then
-            invoices[#invoices + 1] = {index = index, kind = invoice, name = name,
-                counterparty = counterparty or "", bid = bid, buyout = buyout, deposit = deposit,
-                cut = cut, quantity = quantity}
+            local _, _, _, _, money, _, daysLeft = GetInboxHeaderInfo(index)
+            if daysLeft and ((invoice == "seller" and money and money > 0) or (invoice == "buyer" and addon.Positive(bid))) then
+                local expiry = now + daysLeft * 86400
+                invoices[#invoices + 1] = {index = index, kind = invoice, name = name,
+                    counterparty = counterparty or "", bid = bid, buyout = buyout, deposit = deposit,
+                    cut = cut, quantity = quantity, money = money, expiry = expiry}
+                local bounds = expiryBounds[invoice] or {first = expiry, last = expiry}
+                bounds.first, bounds.last = math.min(bounds.first, expiry), math.max(bounds.last, expiry)
+                expiryBounds[invoice] = bounds
+            end
         end
     end
+    local saleLookup = {bounds = expiryBounds.seller, visited = 0}
+    local purchaseLookup = {bounds = expiryBounds.buyer, visited = 0}
     -- Match named receipts first so anonymous receipts cannot claim their saved entries.
     table.sort(invoices, function(a, b)
         local aNamed, bNamed = a.counterparty ~= "", b.counterparty ~= ""
@@ -429,13 +466,12 @@ local function scanMailbox()
     for _, receipt in ipairs(invoices) do
         local index, invoice, name, counterparty = receipt.index, receipt.kind, receipt.name, receipt.counterparty
         local bid, buyout, deposit, cut, quantity = receipt.bid, receipt.buyout, receipt.deposit, receipt.cut, receipt.quantity
-        local _, _, _, _, money, _, daysLeft = GetInboxHeaderInfo(index)
-        if invoice == "seller" and money and money > 0 and daysLeft then
-            local expiry = now + daysLeft * 86400
+        local money, expiry = receipt.money, receipt.expiry
+        if invoice == "seller" then
             local net = money - (deposit or 0)
             local fingerprint = table.concat({name, counterparty, bid or 0, buyout or 0,
                 deposit or 0, cut or 0, money, quantity or 0}, "\031")
-            local existing = findInvoice(sales, matched, fingerprint, expiry)
+            local existing = findInvoice(sales, saleLookup, matched, fingerprint, expiry)
             if not existing then
                 existing = #sales + 1
                 local sale = {name = name, key = fingerprint, expiry = expiry,
@@ -454,11 +490,10 @@ local function scanMailbox()
                 end
             end
             matched[existing] = true
-        elseif invoice == "buyer" and daysLeft and addon.Positive(bid) then
+        else
             -- The buyer invoice's bid is the paid total, including for buyouts.
-            local expiry = now + daysLeft * 86400
             local fingerprint = table.concat({name, counterparty, bid, buyout or 0}, "\031")
-            local existing = findInvoice(purchases, matchedPurchases, fingerprint, expiry)
+            local existing = findInvoice(purchases, purchaseLookup, matchedPurchases, fingerprint, expiry)
             if not existing then
                 existing = #purchases + 1
                 purchases[existing] = {name = name, key = fingerprint, expiry = expiry, paid = bid, recorded = now}
@@ -674,6 +709,7 @@ function addon.AttachSalesTab(tabs, fallbackTab, mainPanel)
                 row.shade = row:CreateTexture(nil, "BACKGROUND")
                 row.shade:SetAllPoints()
                 row:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight", "ADD")
+                row:GetHighlightTexture():SetAlpha(0.55)
                 for i = 1, #columns do
                     local field = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
                     field:SetJustifyH("LEFT")
