@@ -1,8 +1,17 @@
 local _, addon = ...
 local DAY = 86400
 
-function addon.VisibleHistory(id, days, forAnalysis)
-    local points = addon.History(id, days)
+function addon.HistoryWindow(points, days)
+    local cutoff = math.floor(GetServerTime() / DAY) - days + 1
+    local result = {}
+    for _, point in ipairs(points) do
+        if point.day >= cutoff then result[#result + 1] = point end
+    end
+    return result
+end
+
+function addon.VisibleHistory(id, days, forAnalysis, decoded)
+    local points = decoded and addon.HistoryWindow(decoded, days) or addon.History(id, days)
     if not addon.IsFactionAuctionHouse(addon.lastHouse) then return points end
     local preferences = addon.preferences
     if forAnalysis then

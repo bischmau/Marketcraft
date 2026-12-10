@@ -112,21 +112,14 @@ function addon.CycleProfession()
     return names[addon.char.primary]
 end
 
-local function auctionBeatsVendor(quote, amount)
-    if quote.price and quote.cut and quote.vendor then
-        return quote.price * amount - quote.cut > quote.vendor * amount
-    end
-end
-
 local function recipeRows(query, minimumProfit)
     local list = {}
     local profession = addon.char.professions[addon.char.primary]
     for recipeID, recipe in pairs(profession and profession.recipes or {}) do
         if recipe.name:lower():find(query, 1, true) then
             local quote = addon.RecipeQuote(recipe, recipeID)
-            if quote.available and auctionBeatsVendor(quote, quote.yield or recipe.yield)
-                and quote.net and quote.net >= minimumProfit then
-                list[#list + 1] = {id = recipe.output, name = recipe.name, recipe = recipe, recipeID = recipeID, quote = quote}
+            if quote and (quote.net == nil or quote.net >= minimumProfit) then
+                list[#list + 1] = {id = quote.output, name = recipe.name, recipe = recipe, recipeID = recipeID, quote = quote}
             end
         end
     end
@@ -205,7 +198,8 @@ local quoteKeys = {"MATERIAL_COST", "CUT", "UNIT_SALE_PRICE", "RECIPE_PROFIT"}
 local function recipeAmounts(quote)
     local money = addon.Money
     return {
-        quote.cost == 0 and "0" or money(quote.cost and -quote.cost), money(quote.cut and -quote.cut),
+        quote.cost == 0 and "0" or money(quote.cost and -quote.cost),
+        money(quote.cut and -quote.cut),
         money(quote.price), money(quote.net),
     }
 end
@@ -264,7 +258,9 @@ local function refreshProfessionSummary()
                     addon.TooltipValue(GameTooltip, L[key], summary.amounts[i]:GetText())
                 end
             end
-            if summary.notice:IsShown() then GameTooltip:AddLine(summary.notice:GetText(), 0.90, 0.74, 0.46, true) end
+            if summary.notice:IsShown() then
+                GameTooltip:AddLine(summary.tierLimited and L.MATERIAL_TIER_CAP or summary.notice:GetText(), 0.90, 0.74, 0.46, true)
+            end
             GameTooltip:Show()
         end)
         local function hideCompactTooltip(self)
@@ -313,8 +309,13 @@ local function refreshProfessionSummary()
     end
     local recipe = addon.ReadProfessionRecipe(recipeID)
     if not recipe and info.isEnchantingRecipe then recipe = {yield = 1} end
-    local quote = recipe and addon.RecipeQuote(recipe, recipeID, form) or {}
-    local materialOnly = info.isEnchantingRecipe and not quote.price
+    local quote = recipe and addon.RecipeQuote(recipe, recipeID, form)
+    if not quote then
+        professionSummary:Hide()
+        professionSummary.compact:Hide()
+        return
+    end
+    local materialOnly = quote.materialOnly or (info.isEnchantingRecipe and not quote.price)
     professionSummary.materialOnly = materialOnly
     professionSummary:SetHeight(materialOnly and 18 or 61)
     professionSummary.divider:SetShown(not materialOnly)
@@ -333,7 +334,10 @@ local function refreshProfessionSummary()
     end
     local noticeText
     local minimum = minimumRecipeProfit() * 100
-    if not materialOnly and quote.net and quote.net > 0 and quote.net < minimum then
+    professionSummary.tierLimited = quote.limited
+    if quote.limited then
+        noticeText = L.MATERIAL_TIER_CAP_SHORT
+    elseif not materialOnly and quote.net and quote.net > 0 and quote.net < minimum then
         noticeText = L.RECIPE_BELOW_MINIMUM:format(addon.Money(minimum))
     end
     local notice = professionSummary.notice
@@ -436,6 +440,7 @@ local function details(button)
         if addon.preferences.depositDuration ~= 0 then
             addon.TooltipValue(GameTooltip, L.DEPOSIT, money(quote.deposit and -quote.deposit))
         end
+        if quote.limited then addon.TooltipHint(GameTooltip, L.MATERIAL_TIER_CAP) end
         if next(row.recipe.ingredients) then
             GameTooltip:AddLine(" ")
             GameTooltip:AddLine(L.REAGENTS)
@@ -448,8 +453,11 @@ local function details(button)
                 return a.name < b.name
             end)
             for _, material in ipairs(materials) do
-                local price = addon.VendorMaterialPrice(material.id) or addon.LatestPrice(material.id)
-                addon.TooltipValue(GameTooltip, ("%s ×%s"):format(material.name, addon.FormatQuantity(material.quantity)), money(price) .. L.PER_ITEM)
+                local cost, _, limited = addon.MaterialQuote(material.id, material.quantity, nil, "list")
+                local price = addon.Money(cost and cost / material.quantity)
+                addon.TooltipValue(GameTooltip, ("%s ×%s"):format(material.name, addon.FormatQuantity(material.quantity)),
+                    cost and price .. L.PER_ITEM or price)
+                if limited and not quote.limited then addon.TooltipHint(GameTooltip, L.MATERIAL_TIER_CAP) end
             end
         end
     elseif row.stackDeal then
@@ -504,8 +512,8 @@ local function populateListRow(widget, row)
     local values
     if showRecipes then
         local q = row.quote
-        values = {row.name, addon.FormatQuantity(q.available), q.cost == 0 and "0" or money(q.cost), money(q.price) .. (row.stackDeal and L.PER_STACK or ""), money(q.cut),
-            money(q.net)}
+        values = {row.name, addon.FormatQuantity(q.available), q.cost == 0 and "0" or money(q.cost),
+            money(q.price) .. (row.stackDeal and L.PER_STACK or ""), money(q.cut), money(q.net)}
     elseif showAlerts then
         local target = row.alertTarget and ((row.alertBelow and "< " or "> ") .. money(row.alertTarget)) or "—"
         values = {row.name, row.shortAlertStatus or "—", money(row.price), target, money(row.triggerPrice),
@@ -714,6 +722,7 @@ function addon.AttachTab()
             elseif rejected then
                 addon.TooltipHint(GameTooltip, L.SCAN_TOOLTIP_REJECTED:format(addon.FormatQuantity(comparison.count)) .. marker, GameTooltipText)
             end
+            addon.TooltipHint(GameTooltip, L.SCAN_TIER_CAP, GameTooltipText)
         else
             addon.TooltipHint(GameTooltip, L.SCAN_TOOLTIP_NONE)
         end
@@ -770,28 +779,32 @@ function addon.AttachTab()
         end)
         headers[i] = header
     end
-    local function isFirstColumn(row)
+    local function rowCursorX(row)
         local left = row:GetLeft()
         local cursorX = GetCursorPosition()
-        local x = left and cursorX / row:GetEffectiveScale() - left
+        return left and cursorX / row:GetEffectiveScale() - left
+    end
+    local function isFirstColumn(x)
         return x and x >= positions[1] and x < positions[2]
     end
     local function updateRowTooltip(row)
         local entry = row.row
         if not entry then return end
-        local firstColumn = isFirstColumn(row)
-        local region = firstColumn and "item" or "details"
+        local x = rowCursorX(row)
+        local last = #positions
+        local region = isFirstColumn(x) and "item"
+            or x and x >= positions[last] and x < positions[last] + sizes[last] and "details"
         if entry == row.tooltipEntry and region == row.tooltipRegion then return end
         row.tooltipEntry, row.tooltipRegion = entry, region
         GameTooltip:Hide()
         local enabled = mode == "recipes" and addon.preferences.recipeTooltips
             or mode == "favorites" and addon.preferences.favoriteTooltips
         if not enabled then return end
-        if firstColumn then
+        if region == "item" then
             GameTooltip:SetOwner(row, "ANCHOR_CURSOR")
             GameTooltip:SetItemByID(entry.id)
             GameTooltip:Show()
-        else
+        elseif region == "details" then
             details(row)
         end
     end
@@ -804,6 +817,7 @@ function addon.AttachTab()
         row.shade = row:CreateTexture(nil, "BACKGROUND")
         row.shade:SetAllPoints()
         row:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight", "ADD")
+        row:GetHighlightTexture():SetAlpha(0.55)
         row.icon = row:CreateTexture(nil, "ARTWORK")
         row.icon:SetSize(16, 16)
         row.icon:SetPoint("TOPLEFT", positions[1], -4)
@@ -830,7 +844,7 @@ function addon.AttachTab()
                 end
                 return
             end
-            local firstColumn = isFirstColumn(self)
+            local firstColumn = isFirstColumn(rowCursorX(self))
             local plainClick = not IsControlKeyDown()
             if IsAltKeyDown() then addon.OpenPricedHistory(entry.id)
             elseif IsShiftKeyDown() or (plainClick and firstColumn and mode == "favorites") then
@@ -839,6 +853,21 @@ function addon.AttachTab()
             elseif plainClick and not firstColumn then
                 addon.OpenPricedHistory(entry.id)
             elseif firstColumn and entry.recipeID and not InCombatLockdown() and C_TradeSkillUI.OpenRecipe then
+                local page = ProfessionsFrame and ProfessionsFrame.CraftingPage
+                local list = page and page.RecipeList
+                if list then
+                    local searchBox, filter = list.SearchBox, list.FilterDropdown
+                    if searchBox and searchBox:GetText() ~= "" then searchBox:SetText("") end
+                    local trade = C_TradeSkillUI
+                    if trade.SetRecipeItemNameFilter then trade.SetRecipeItemNameFilter("") end
+                    if trade.SetRecipeItemLevelFilter then trade.SetRecipeItemLevelFilter(0, 0) end
+                    if trade.ClearRecipeCategoryFilter then trade.ClearRecipeCategoryFilter() end
+                    if trade.ClearRecipeSourceTypeFilter then trade.ClearRecipeSourceTypeFilter() end
+                    if trade.SetOnlyShowMakeableRecipes then trade.SetOnlyShowMakeableRecipes(false) end
+                    if trade.SetOnlyShowSkillUpRecipes then trade.SetOnlyShowSkillUpRecipes(false) end
+                    if trade.SetShowLearned then trade.SetShowLearned(true) end
+                    if filter and filter.ValidateResetState then filter:ValidateResetState() end
+                end
                 C_TradeSkillUI.OpenRecipe(entry.recipeID)
             end
         end)

@@ -25,10 +25,6 @@ local function crateOptions(data, known)
     return amounts
 end
 
-local function price(item, quantity)
-    return addon.MaterialCost({ingredients = {[item] = quantity}})
-end
-
 local function itemLabel(id, quantity)
     local name = C_Item.GetItemNameByID(id)
     if not name and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
@@ -36,23 +32,22 @@ local function itemLabel(id, quantity)
 end
 
 local function priceText(cost, estimated)
-    if not cost then return L.TRADE_NO_PRICE end
-    local money = addon.Money(cost)
-    return estimated and L.TRADE_STOCK_ESTIMATE:format(money) or money
+    return cost and addon.QuoteMoney(cost, estimated) or L.TRADE_NO_PRICE
 end
 
 local function cheapestOption(known, data)
     local amounts = crateOptions(data, known)
-    local bestItem, bestCost, bestEstimated, priced = nil, nil, false, 0
+    local bestItem, bestCost, bestEstimated, priced, limited = nil, nil, false, 0
     for _, item in ipairs(known) do
         local id = item[1]
-        local cost, estimated = price(id, amounts[id])
+        local cost, estimated, capped = addon.MaterialQuote(id, amounts[id])
+        limited = limited or capped
         if cost then priced = priced + 1 end
         if cost and (not bestCost or cost < bestCost) then
             bestItem, bestCost, bestEstimated = id, cost, estimated
         end
     end
-    return bestItem, bestCost, bestItem and amounts[bestItem], priced, bestEstimated
+    return bestItem, bestCost, bestItem and amounts[bestItem], priced, bestEstimated, limited
 end
 
 function addon.TradeSearchItems(id)
@@ -69,17 +64,18 @@ function addon.TradeSearchItems(id)
     return ids
 end
 
-local function showCrate(tooltip, data, known, estimated)
-    local bestItem, bestCost, amount, priced, priceEstimated = cheapestOption(known, data)
+local function showCrate(tooltip, data, known)
+    local bestItem, bestCost, amount, priced, estimated, limited = cheapestOption(known, data)
     tooltip:AddLine(" ")
     tooltip:AddLine(L.TRADE_CRATE_HEADING, 1, 0.82, 0)
     if bestItem then
-        addon.TooltipValue(tooltip, itemLabel(bestItem, amount), priceText(bestCost, estimated or priceEstimated))
+        addon.TooltipValue(tooltip, itemLabel(bestItem, amount), priceText(bestCost, estimated))
+        if limited then addon.TooltipHint(tooltip, L.MATERIAL_TIER_CAP) end
         if priced < #known then
             return L.TRADE_CRATE_PARTIAL:format(priced, #known)
         end
     else
-        return L.TRADE_NO_PRICE
+        return limited and L.MATERIAL_TIER_CAP or L.TRADE_NO_PRICE
     end
 end
 
@@ -94,13 +90,16 @@ local function turnInZone(writ)
     return L.TRADE_ZONES[mapID]
 end
 
-local function showWrit(tooltip, writ, estimated)
+local function showWrit(tooltip, writ)
     tooltip:AddLine(" ")
     tooltip:AddLine(L.TRADE_WRIT_HEADING, 1, 0.82, 0)
+    local limited
     for _, item in ipairs(writ.items) do
-        local cost, priceEstimated = price(item[1], item[2])
-        addon.TooltipValue(tooltip, itemLabel(item[1], item[2]), priceText(cost, estimated or priceEstimated))
+        local cost, estimated, capped = addon.MaterialQuote(item[1], item[2])
+        addon.TooltipValue(tooltip, itemLabel(item[1], item[2]), priceText(cost, estimated))
+        limited = limited or capped
     end
+    if limited then addon.TooltipHint(tooltip, L.MATERIAL_TIER_CAP) end
     local zone = turnInZone(writ)
     if zone then addon.TooltipValue(tooltip, L.TRADE_TURN_IN, zone) end
 end
@@ -121,13 +120,11 @@ local function addTradeLines(tooltip, id, data)
     local crate = addon.tradeCrates[id]
     local writ = addon.tradeWrits[id]
     if not crate and not writ then return end
-    local market = addon.Market()
-    local estimated = market.browse or not market.at
     local coverage
     if crate then
-        coverage = showCrate(tooltip, data, crate, estimated)
+        coverage = showCrate(tooltip, data, crate)
     else
-        showWrit(tooltip, writ, estimated)
+        showWrit(tooltip, writ)
     end
     addon.TooltipHints(tooltip, coverage, priceAlertHint(id), L.TRADE_SEARCH_HINT)
 end
@@ -168,12 +165,14 @@ function addon.HookAuctionMaterialTooltip()
         local itemName = C_Item.GetItemNameByID(id)
         if not bankItem and title and not (issecretvalue and issecretvalue(title))
             and itemName and title ~= itemName then return end
-        local cost, producedQuantity = addon.ItemCraftingCost(id, 1)
+        local cost, producedQuantity, _, estimated, limited = addon.ItemCraftingCost(id, 1)
         if cost then
             countString = Auctionator.Utilities.CreateCountString(1)
             local money = Auctionator.Utilities.CreatePaddedMoneyString(math.floor(cost / producedQuantity + 0.5))
+            if estimated then money = L.TRADE_STOCK_ESTIMATE:format(money) end
             tooltip:AddDoubleLine(L.CRAFT_COMPARE_TOTAL .. countString, WHITE_FONT_COLOR:WrapTextInColorCode(money))
         end
+        if limited then addon.TooltipHint(tooltip, L.MATERIAL_TIER_CAP) end
     end)
 end
 
@@ -211,8 +210,9 @@ local function onItem(tooltip, data)
     if not primaryID or primaryID == id then addon.AddSalesItemTooltip(tooltip, id) end
     if addon.preferences.itemCraftingCosts and addon.boundCraftingRecipes[id]
         and select(14, C_Item.GetItemInfo(id)) == 1 and not isCraftingMaterial(id) then
-        local cost, producedQuantity = addon.ItemCraftingCost(id, 1)
-        if cost then addon.TooltipValue(tooltip, L.CRAFT_COMPARE_TOTAL, addon.Money(cost / producedQuantity)) end
+        local cost, producedQuantity, _, estimated, limited = addon.ItemCraftingCost(id, 1)
+        if cost then addon.TooltipValue(tooltip, L.CRAFT_COMPARE_TOTAL, addon.QuoteMoney(cost / producedQuantity, estimated)) end
+        if limited then addon.TooltipHint(tooltip, L.MATERIAL_TIER_CAP) end
     end
     if not (addon.tradeCrates[id] or addon.tradeWrits[id]) then
         local owner = tooltip:GetOwner()

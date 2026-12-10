@@ -143,7 +143,7 @@ function addon.AddItemUseTooltip(tooltip, rows, kind, material)
         if a.name == b.name then return a.quantity < b.quantity end
         return a.name < b.name
     end)
-    local limit = recipes and 10 or 12
+    local limit = recipes and 5 or 12
     local shown = math.min(limit, #lines)
     for i = 1, shown do
         local line = lines[i]

@@ -743,6 +743,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "AUCTION_HOUSE_SHOW" then
         registerScans()
         addon.auctionOpen = true
+        addon.UpdateHistoryRefreshTimer()
         addon.lastHouse = auctionHouseFaction() or "Unknown"
         C_Timer.After(0, function()
             if not addon.auctionOpen then return end
@@ -756,6 +757,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "AUCTION_HOUSE_CLOSED" then
         addon.CancelVisiblePriceSearch()
         addon.auctionOpen = false
+        addon.UpdateHistoryRefreshTimer()
         addon.lastHouse = addon.playerHouse
         queuedTradeSearch = nil
         bagClick:Hide()

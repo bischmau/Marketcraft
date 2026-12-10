@@ -14,6 +14,8 @@ INSTALLATION
   den Beruf. Die Auswahl wird pro Charakter gespeichert.
 
 PREISVERLAUF
+Scanpreise, Preisverläufe und frische Suchpreise stehen allen Charakteren
+desselben Accounts auf demselben Realm und in derselben Fraktion zur Verfügung.
 Alt+LMB auf einen Gegenstand in den Taschen, in Blizzards AH-Trefferliste
 oder im Reiter „MC“ öffnet den Graphen. Shift+LMB auf das Item-Icon
 im Preisverlauf startet bei geöffnetem AH die Suche nach diesem Gegenstand.
@@ -52,27 +54,27 @@ Tagestief, Tageshoch und den stückzahlgewichteten Tagesdurchschnitt. Bei langsa
 mit den Auctionator-Vollscans nach Installation dieser Erweiterung.
 
 AH-REITER MC
-Über Icon und Name erscheint der WoW-Gegenstandstooltip. Die übrigen
-Spalten zeigen die MC-Details. Ein Klick auf einen Spaltenkopf sortiert die Liste. Ein weiterer Klick
+Über Icon und Name erscheint der WoW-Gegenstandstooltip. Die letzte
+Spalte zeigt den MC-Detailtooltip. Ein Klick auf einen Spaltenkopf sortiert die Liste. Ein weiterer Klick
 kehrt die Reihenfolge um. Fehlende Werte stehen am Ende.
 „Scan“ startet den langsamen, schrittweisen Scan in Auctionator. Daneben
-steht der von Auctionator gemeldete Fortschritt. Rezepte erscheinen erst
-mit mindestens 1 Silber Gewinn unter Charakterstufe 40 und mindestens 5 Silber
-ab Stufe 40, jeweils nach Materialkosten und AH-Provision.
+steht der von Auctionator gemeldete Fortschritt. Die Liste zeigt Rezepte ab
+dem eingestellten Mindestgewinn sowie Rezepte, deren Gewinn noch unbekannt ist.
 LMB öffnet das Rezept im Berufsfenster. Shift+LMB startet die
 AH-Suche nach dem Produkt. Alt+LMB öffnet den Verlauf. Alt+RMB
 legt die Materialien für eine Herstellung in einer Auctionator-Einkaufsliste zum Rezept ab.
 „Rezepte“ und „Favoriten“ zeigen je 13 Einträge pro Seite. Rohe Leder-Handelswaren können als
 Händlergeschäft erscheinen. Dafür wird der Sofortkauf eines tatsächlich
 erfassten ganzen Stapels mit dessen Händlerwert verglichen. Dazu ist ein
-direkter Auctionator-Scan mit Einzelangeboten nötig. Bei Herstellungsrezepten erscheinen nur Einträge, deren
-Sofortkaufpreis über dem Händlerwert liegt und die Gewinngrenze überschreiten. Die Tabelle zeigt
+direkter Auctionator-Scan mit Einzelangeboten nötig. Die Rezepttabelle zeigt
 Materialkosten, AH-Stückpreis des Produkts, angebotene Stückzahl, Provision
 und Gewinn pro Herstellung. Mit der passenden Auctionator-Version nutzt MC
 deren Rezeptkalkulation und Preise. Im Berufsfenster zählen die ausgewählten
 Reagenzien. Die automatische Provision folgt Auctionator. Individuelle
 Provisionsvorgaben und die Kautionsreserve können den Gewinn verändern.
 Stückzahlen stammen aus Scans oder Einzelsuchen und können Gebotsangebote enthalten.
+Fehlt ein aktueller Material- oder Produktpreis, verwendet die Rezeptliste
+den letzten gespeicherten Preis desselben Auktionshauses als Schätzung.
 
 „Favoriten“ übernimmt Blizzard-AH-Favoriten aus den verfügbaren Markt- und
 Suchdaten. Öffne bei fehlenden Favoriten einmal Blizzards Favoritensuche.
