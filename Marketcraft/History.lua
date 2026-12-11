@@ -546,16 +546,12 @@ craftHover:SetScript("OnEnter", function(self)
     local quantity = craftComparison.quantity
     local suffix = quantity > 1 and (" ×%d"):format(quantity) or ""
     addon.TooltipValue(GameTooltip, L.CRAFT_COMPARE_AUCTION .. suffix,
-        addon.QuoteMoney(craftComparison.buy, craftComparison.buyEstimated))
+        addon.Money(craftComparison.buy))
     addon.TooltipValue(GameTooltip, L.CRAFT_COMPARE_TOTAL .. suffix,
-        addon.QuoteMoney(craftComparison.cost, craftComparison.estimated))
+        addon.Money(craftComparison.cost))
     local difference = craftComparison.buy - craftComparison.cost
     local sign = difference < 0 and "-" or difference > 0 and "+" or ""
-    local deviation = sign .. addon.Money(math.abs(difference))
-    if craftComparison.estimated or craftComparison.buyEstimated then
-        deviation = L.TRADE_STOCK_ESTIMATE:format(deviation)
-    end
-    addon.TooltipValue(GameTooltip, L.DEVIATION, deviation)
+    addon.TooltipValue(GameTooltip, L.DEVIATION, sign .. addon.Money(math.abs(difference)))
     if craftLimited then addon.TooltipHint(GameTooltip, L.MATERIAL_TIER_CAP) end
     local scanAt = addon.Positive(addon.Market().at)
     local scanTime = scanAt and addon.FormatScanTime(scanAt, true)

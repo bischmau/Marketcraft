@@ -713,16 +713,9 @@ function addon.AttachTab()
             local comparison = market.scanComparison
             local marker = " |cffffb347!|r"
             local changed = comparison and comparison.significant and not comparison.rejected and comparison.at == market.at
-            local rejected = comparison and comparison.rejected and comparison.at >= market.at
             local quantity = L.SCAN_TOOLTIP_COUNT:format(addon.FormatQuantity(count))
             addon.TooltipHint(GameTooltip, addon.FormatScanTime(market.at, true), GameTooltipText)
             addon.TooltipHint(GameTooltip, quantity .. (changed and marker or ""), GameTooltipText)
-            if changed then
-                addon.TooltipHint(GameTooltip, L.SCAN_TOOLTIP_PREVIOUS:format(addon.FormatQuantity(comparison.previous)), GameTooltipText)
-            elseif rejected then
-                addon.TooltipHint(GameTooltip, L.SCAN_TOOLTIP_REJECTED:format(addon.FormatQuantity(comparison.count)) .. marker, GameTooltipText)
-            end
-            addon.TooltipHint(GameTooltip, L.SCAN_TIER_CAP, GameTooltipText)
         else
             addon.TooltipHint(GameTooltip, L.SCAN_TOOLTIP_NONE)
         end

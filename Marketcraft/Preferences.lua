@@ -14,6 +14,7 @@ local defaults = {
     priceAlertScreenDuration = warning.default, priceAlertScreenText = "", priceAlertChatText = "",
     priceAlertResetOnTrigger = true,
     itemPriceAlertHint = true,
+    crateTooltips = true, writTooltips = true,
     showCraftComparison = true, showItemUses = true, itemCraftingCosts = true,
     itemHistoryHint = true, itemAuctionQuantities = false, firstScan = false, priceTimes = false, dailyAverage = false,
     showRecipeUses = true, showSpellUses = true, showWritUses = true,
