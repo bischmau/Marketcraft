@@ -310,8 +310,10 @@ local function refresh(resetScroll)
     list:SetDataProvider(data, not resetScroll)
     if resetScroll then list:SetScrollPercentage(0) end
     scrollBar:SetShown(#visibleGroups > visibleRows)
-    summary:SetText(L.SALES_SUMMARY:format(formatMoney(net), formatMoney(profit, estimated),
-        formatMoney(spent), formatMoney(net - spent)))
+    local income = net + addon.GetMerchantTradeTotal("sale")
+    local expenses = spent + addon.GetMerchantTradeTotal("purchase") + addon.GetMerchantTradeTotal("repair")
+    summary:SetText(L.SALES_SUMMARY:format(formatMoney(income), formatMoney(profit, estimated),
+        formatMoney(expenses), formatMoney(income - expenses)))
 end
 
 function addon.RefreshSales()
@@ -580,10 +582,7 @@ function addon.AttachSalesTab(tabs, fallbackTab, mainPanel)
     estimateCheck:SetSize(22, 22)
     estimateCheck:SetPoint("LEFT", search, "RIGHT", 12, 0)
     local estimateLabel = estimateCheck:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    estimateLabel:SetPoint("TOPLEFT", 23, -5)
-    estimateLabel:SetWidth(150)
-    estimateLabel:SetJustifyH("LEFT")
-    estimateLabel:SetWordWrap(false)
+    estimateLabel:SetPoint("LEFT", estimateCheck, "RIGHT", 1, 0)
     estimateLabel:SetText(L.SALES_ESTIMATE)
     estimateCheck:SetHitRectInsets(0, -estimateLabel:GetStringWidth() - 3, 0, 0)
     estimateCheck:SetScript("OnClick", function(self)
@@ -619,6 +618,56 @@ function addon.AttachSalesTab(tabs, fallbackTab, mainPanel)
     end)
     hintHover:SetScript("OnLeave", hideTooltip)
     hintHover:SetScript("OnHide", hideTooltip)
+    local merchantChecks = {}
+    local purchaseLabel
+    for _, kind in ipairs({"purchase", "repair", "sale"}) do
+        local title = L["MERCHANT_TRACK_" .. kind:upper()]
+        local check = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
+        check:SetSize(22, 22)
+        merchantChecks[kind] = check
+        if kind == "purchase" then
+            check:SetPoint("LEFT", search, "RIGHT", 12, 0)
+        else
+            check:SetPoint("LEFT", kind == "sale" and estimateLabel or purchaseLabel, "RIGHT", 12, 0)
+        end
+        local label = check:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        label:SetPoint("LEFT", check, "RIGHT", 1, 0)
+        label:SetText(title)
+        if kind == "purchase" then purchaseLabel = label end
+        check:SetHitRectInsets(0, -label:GetStringWidth() - 3, 0, 0)
+        check:SetChecked(addon.IsMerchantTrackingEnabled(kind))
+        check:SetScript("OnClick", function(self)
+            addon.SetMerchantTrackingEnabled(kind, not not self:GetChecked())
+            refresh()
+        end)
+        check:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:AddLine(title)
+            if not self:GetChecked() then GameTooltip:AddLine(L.MERCHANT_TRACK_DISABLED) end
+            GameTooltip:AddLine(L.MERCHANT_TRACK_RECENT, 1, 1, 1)
+            local entries = addon.GetMerchantTransactions(kind)
+            if not entries or #entries == 0 then
+                GameTooltip:AddLine(L.MERCHANT_TRACK_EMPTY)
+            else
+                for i = #entries, 1, -1 do
+                    local entry = entries[i]
+                    local line = addon.FormatScanTime(entry.at, true)
+                    if entry.quantity then
+                        line = line .. " · " .. L.MERCHANT_TRACK_ITEM:format(addon.FormatQuantity(entry.quantity), entry.label)
+                    elseif entry.label then
+                        line = line .. " · " .. entry.label
+                    end
+                    GameTooltip:AddDoubleLine(line, addon.Money(entry.copper), 1, 1, 1, 1, 1, 1)
+                end
+            end
+            GameTooltip:AddLine(" ")
+            local total = addon.GetMerchantRecordedTotal(kind)
+            GameTooltip:AddDoubleLine(L.MERCHANT_TRACK_TOTAL, formatMoney(total), 1, 1, 1, 1, 1, 1)
+            GameTooltip:Show()
+        end)
+        check:SetScript("OnLeave", hideTooltip)
+        check:SetScript("OnHide", hideTooltip)
+    end
     local header = CreateFrame("Frame", nil, panel)
     header:SetPoint("TOPLEFT", 0, -74)
     header:SetPoint("TOPRIGHT", -28, -74)
@@ -683,6 +732,9 @@ function addon.AttachSalesTab(tabs, fallbackTab, mainPanel)
         salesButton:SetEnabled(purchases)
         purchasesButton:SetEnabled(not purchases)
         estimateCheck:SetShown(not purchases)
+        merchantChecks.sale:SetShown(not purchases)
+        merchantChecks.purchase:SetShown(purchases)
+        merchantChecks.repair:SetShown(purchases)
         updateHeaders()
         refresh(true)
     end

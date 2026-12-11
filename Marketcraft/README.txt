@@ -1,4 +1,4 @@
-Marketcraft 2.0.162 · Erweiterung für Auctionator
+Marketcraft 2.2.157 · Erweiterung für Auctionator
 World of Warcraft: Forever 1.60.1
 
 INSTALLATION
@@ -12,6 +12,11 @@ INSTALLATION
 - Öffne einmal das Herstellungsfenster deines Hauptberufs. Wenn du mehrere
   Herstellungsberufe erfasst hast, wechsle im AH-Reiter „MC“ über den Berufsnamen
   den Beruf. Die Auswahl wird pro Charakter gespeichert.
+
+TOOLTIPS
+Unter /mc → Tooltips → Gegenstände lassen sich die Marketcraft-Zusätze
+für Handelskisten und Handelsverträge getrennt abschalten. Beide sind
+standardmäßig aktiv. Alt+RMB für die Materialsuche bleibt verfügbar.
 
 PREISVERLAUF
 Scanpreise, Preisverläufe und frische Suchpreise stehen allen Charakteren
@@ -104,6 +109,19 @@ Open your crafting profession window once to load its recipes. Run a full
 Auctionator scan to update prices. Alt+LMB on an item to open its price history.
 The AddOn uses German in a German client and English in other clients.
 
+
+HÄNDLER-TRACKING
+Unter MC – Handel stehen die Checkboxen neben der Suche. „Verkäufe“ zeigt
+Herstellkosten und Händlerverkäufe, „Käufe“ Händlereinkäufe und Reparaturkosten.
+Die Optionen für Händlerbeträge sind standardmäßig aus und steuern nur die
+Summen. Zuordenbare Vorgänge werden unabhängig von den Häkchen erfasst.
+Bei aktiver Option fließen alle erfassten Händlerverkäufe
+in die Einnahmen ein. Händlereinkäufe und Reparaturen zählen zu den Ausgaben.
+Der Goldfluss ergibt sich daraus. Der Tooltip zeigt je Kategorie die letzten
+zehn Vorgänge und die Gesamtsumme aller erfassten Vorgänge der Kategorie.
+Erfasst werden zuordenbare Goldkäufe direkt beim Händler und per Mauszeiger,
+Goldverkäufe mit erkennbarem Rückkaufeintrag und selbst bezahlte Reparaturen.
+Bei zusammenfallenden oder ungeklärten Änderungen können Einträge fehlen.
 
 HANDELSKISTEN UND VERTRÄGE
 Handelskisten zeigen die günstigste berechenbare Fülloption mit Gesamtkosten und bei

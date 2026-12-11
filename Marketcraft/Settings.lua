@@ -112,6 +112,8 @@ return {
         option("itemHistoryHint", "Show price history shortcut", "Mauskürzel für den Preisverlauf anzeigen", "flag"),
         option("itemCraftingCosts", "Show material costs", "Materialkosten anzeigen", "flag"),
         option("itemAuctionQuantities", "Show quantities bought and sold", "Gekaufte und verkaufte Stückzahl anzeigen", "flag"),
+        option("crateTooltips", L.SHOW_CRATE_TOOLTIPS, L.SHOW_CRATE_TOOLTIPS, "flag"),
+        option("writTooltips", L.SHOW_WRIT_TOOLTIPS, L.SHOW_WRIT_TOOLTIPS, "flag"),
         section("Recipes and favorites", "Rezepte und Favoriten"),
         option("recipeTooltips", "Show on recipes", "Bei Rezepten anzeigen", "flag"),
         option("professionQuote", "Show prices in profession window", "Preise im Berufsfenster anzeigen", "flag"),

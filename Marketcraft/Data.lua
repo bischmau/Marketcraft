@@ -152,10 +152,10 @@ function addon.Init()
     local key = UnitGUID("player") or (addon.regionRealm .. ":" .. UnitName("player"))
     if type(db.characters[key]) ~= "table" then db.characters[key] = {} end
     addon.char, addon.db = db.characters[key], db
-    for _, field in ipairs({"professions", "favorites"}) do
+    for _, field in ipairs({"professions", "favorites", "merchantTracking", "merchantTransactions"}) do
         if type(addon.char[field]) ~= "table" then addon.char[field] = {} end
     end
-    for _, field in ipairs({"sales", "auctionPurchases"}) do
+    for _, field in ipairs({"sales", "auctionPurchases", "merchantTotals"}) do
         if type(addon.char[field]) ~= "table" then addon.char[field] = nil end
     end
     addon.char.alertRealm = addon.regionRealm

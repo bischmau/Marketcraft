@@ -21,6 +21,7 @@ Marketcraft is an extension for Auctionator in World of Warcraft: Forever.
 - **Favorites** compares Auction House favorites with the 14-day median of daily lows and offers a **Buys only** filter.
 - **Price History** opens with Alt-left-click. It offers 7-day candles, a 14-day line chart, and an optional selling assessment (beta).
 - **Trade Crates and Craftsman’s Writs** show material costs in item tooltips. For Trade Crates, Marketcraft shows how many filling options could be priced.
+- **MC – Trade** tracks vendor purchases, vendor sales, and repairs. Each checkbox controls whether its category is included in the totals and shows its ten most recent recorded transactions in the tooltip.
 
 Marketcraft supports English and German and follows your WoW client language by default. The public version builds its history from your own Auctionator scans. See the [add-on guide](Marketcraft/README.txt) for more details.
 
