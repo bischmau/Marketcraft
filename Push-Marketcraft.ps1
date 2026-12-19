@@ -46,6 +46,7 @@ if ($LASTEXITCODE -ne 0) {
     throw 'Could not check for staged changes.'
 }
 if ($stagedChanges) {
+    & (Join-Path $PSScriptRoot 'Check-Marketcraft.ps1')
     git -C $PSScriptRoot commit -m $Message
     if ($LASTEXITCODE -ne 0) {
         throw "Git commit failed with exit code $LASTEXITCODE. Push was skipped."

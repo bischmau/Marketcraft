@@ -1,4 +1,4 @@
-Marketcraft 2.2.157 · Erweiterung für Auctionator
+Marketcraft 2.2.210 · Erweiterung für Auctionator
 World of Warcraft: Forever 1.60.1
 
 INSTALLATION
@@ -9,6 +9,18 @@ INSTALLATION
   Der Pfad lautet _forever_/Interface/AddOns/Marketcraft/Marketcraft.toc.
 - Starte WoW neu. Führe einen Vollscan über Auctionator aus. Marketcraft
   hört auf abgeschlossene direkte und schrittweise Auctionator-Vollscans. Es sendet keine AH-Anfragen.
+
+Das Münzsymbol unten rechts in der Preishistorie öffnet den Vergleich für
+Allianz, Horde und das neutrale AH desselben Realms. Er zeigt je AH den
+niedrigsten Stückpreis, die Stückzahl und den Vollscan-Zeitpunkt. Die
+Abweichung bezieht sich auf das aktuelle Fraktions-AH (außerhalb eines
+Fraktions-AHs auf das AH des Charakters), sofern dort ein Preis vorliegt.
+Sonst dient das erste AH mit Preis als Bezug. Neutrale Vollscans speichert
+Marketcraft ausschließlich für diesen Vergleich. Unter Optionen → Preisverlauf
+→ Diagrammanzeige blendet „Auktionshausvergleich anzeigen“ das Münzsymbol und
+die Vergleichstabelle ein oder aus. Die Option ist standardmäßig aktiv.
+Am neutralen AH startet der Scan-Knopf einen Auctionator-Vollscan. Alt-Linksklick
+auf einen Gegenstand öffnet dort die Preishistorie auch ohne vorhandene Scandaten.
 - Öffne einmal das Herstellungsfenster deines Hauptberufs. Wenn du mehrere
   Herstellungsberufe erfasst hast, wechsle im AH-Reiter „MC“ über den Berufsnamen
   den Beruf. Die Auswahl wird pro Charakter gespeichert.
@@ -46,12 +58,26 @@ Symbole im Preisverlauf zeigen bekannte Verwendungen als Rezeptmaterial,
 bei Klassenzaubern, in Handelsverträgen und Handelskisten sowie bei Abgaben
 am Dunkelmond-Jahrmarkt. Der Rezept-Tooltip zeigt bis zu zehn Produkte nach
 AH-Stückpreis sortiert. Die übrigen Symbole zeigen die benötigten Mengen.
+Kauf- und Verkaufsempfehlung sind im Preisverlauf standardmäßig deaktiviert.
 Für eine Kaufempfehlung im Verlauf vergleicht MC den jüngsten Scanpreis
 mit dem Median aus bis zu 14 verfügbaren Tagestiefs vor dem Preistag. Der Vollscan-Rhythmus bestimmt den Zielwert für den Hinweis auf fehlende Preisdaten. Dazu zählen
 auch importierte Auctionator-Tage.
 Der Scan darf höchstens 24 Stunden alt sein. Mindestens drei frühere
 Tageswerte sind nötig. Der Preis-Tooltip zeigt Median und Abweichung
 für den jeweils betrachteten Tag.
+Die Verkaufsempfehlung nutzt den Tiefstpreis einer vollständigen Einzelsuche
+der letzten 15 Minuten und denselben Vergleichsmedian. Über der oberen
+Vergleichsschwelle erscheint „Attraktiver Preis“, an oder unter der unteren
+Schwelle „Warten“, dazwischen „Fair“. Drei oder vier Preistage ergeben einen
+vorläufigen Vergleich.
+Der Tooltip zeigt die aktuelle Stückzahl zum Tiefstpreis und den geschätzten
+Absatz pro Tag im eigenen Auktionshaus. Die Schätzung rechnet beobachtete
+Mengenrückgänge am Tiefstpreis auf einen Tag hoch. Sie nutzt vollständige
+Einzelsuchen mit 15 Minuten bis zwei Stunden Abstand und mindestens zwei
+Stunden vergleichbarer Beobachtungszeit aus den letzten sieben Kalendertagen.
+Bei einem neu unterbotenen Tiefstpreis wird das Intervall übersprungen.
+Rücknahmen und abgelaufene Auktionen können die Schätzung erhöhen. Bei
+zu wenig Beobachtungszeit steht im Tooltip „Absatz unbekannt“.
 Der Tooltip über der Mengenlinie zeigt Wochentag und Datum, Stückzahl mit
 verfügbarer Scan-Uhrzeit sowie die prozentuale Änderung zum Vortag.
 Beim Überfahren eines Tages im Preisdiagramm siehst du den ersten und letzten Scanwert,
@@ -65,6 +91,10 @@ kehrt die Reihenfolge um. Fehlende Werte stehen am Ende.
 „Scan“ startet den langsamen, schrittweisen Scan in Auctionator. Daneben
 steht der von Auctionator gemeldete Fortschritt. Die Liste zeigt Rezepte ab
 dem eingestellten Mindestgewinn sowie Rezepte, deren Gewinn noch unbekannt ist.
+Bei aktivierter Option „Herstellkosten“ unter „Verkäufe“ zeigt der
+Gewinn-Tooltip auch den bisherigen Gewinn aus erfassten Verkäufen des
+hergestellten Gegenstands. Rezepte mit demselben Ergebnis teilen sich
+diesen Betrag. Enthaltene Schätzungen sind mit ≈ markiert.
 LMB öffnet das Rezept im Berufsfenster. Shift+LMB startet die
 AH-Suche nach dem Produkt. Alt+LMB öffnet den Verlauf. Alt+RMB
 legt die Materialien für eine Herstellung in einer Auctionator-Einkaufsliste zum Rezept ab.
@@ -111,14 +141,30 @@ The AddOn uses German in a German client and English in other clients.
 
 
 HÄNDLER-TRACKING
+Das Kalendersymbol in „Verkäufe“ und „Käufe“ öffnet den gemeinsamen
+Zeitraumfilter. Wähle Start- und Endtag und klicke auf „Übernehmen“.
+Mit einem ausgewählten Tag lässt sich ein einzelner Tag anzeigen.
+„Alle Zeiträume“ setzt den Filter zurück und zeigt auch undatierte Buchungen.
+Die Fußzeile zeigt die Gesamtsumme über alle Zeiträume.
+
 Unter MC – Handel stehen die Checkboxen neben der Suche. „Verkäufe“ zeigt
 Herstellkosten und Händlerverkäufe, „Käufe“ Händlereinkäufe und Reparaturkosten.
 Die Optionen für Händlerbeträge sind standardmäßig aus und steuern nur die
 Summen. Zuordenbare Vorgänge werden unabhängig von den Häkchen erfasst.
 Bei aktiver Option fließen alle erfassten Händlerverkäufe
-in die Einnahmen ein. Händlereinkäufe und Reparaturen zählen zu den Ausgaben.
-Der Goldfluss ergibt sich daraus. Der Tooltip zeigt je Kategorie die letzten
-zehn Vorgänge und die Gesamtsumme aller erfassten Vorgänge der Kategorie.
+in die Einnahmen ein. Ausgaben enthalten AH-Käufe, aktivierte Händlerausgaben
+und Herstellkosten. Für Materialmengen, die ein passender erfasster Kauf bis
+zum Verkaufsdatum abdeckt, zählt der Kaufpreis. Die Schätzung deckt die
+Restmenge ab. Erfasste Weiterverkäufe im AH oder an Händler verringern die
+ab ihrem Verkaufszeitpunkt verfügbare Kaufmenge. Jede Kaufmenge wird nur
+einmal zugeordnet. Manuelle Kosten
+und ältere Käufe mit fehlenden Einzeldaten lassen sich nicht abgleichen.
+Der Goldfluss entspricht den Einnahmen abzüglich der Ausgaben. ≈ kennzeichnet
+Summen mit berücksichtigten Herstellkostenschätzungen. Der Tooltip zeigt je
+Händlerkategorie die letzten zehn Vorgänge und die Gesamtsumme.
+Der Herstellungsgewinn summiert die AH-Nettoerlöse abzüglich der geschätzten
+oder manuell erfassten Herstellkosten. Es zählen nur Verkäufe mit
+berücksichtigten Herstellkosten. Auch weiterverkaufte Artikel können einfließen.
 Erfasst werden zuordenbare Goldkäufe direkt beim Händler und per Mauszeiger,
 Goldverkäufe mit erkennbarem Rückkaufeintrag und selbst bezahlte Reparaturen.
 Bei zusammenfallenden oder ungeklärten Änderungen können Einträge fehlen.

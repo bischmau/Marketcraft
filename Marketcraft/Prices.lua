@@ -9,6 +9,10 @@ local MEDIAN_LOOKBACK_DAYS = 20
 local MAX_MEDIAN_DAYS = 14
 local SHORT_MEDIAN_DAYS = 7
 local MIN_MEDIAN_TARGET = 5
+local DEMAND_DAYS = 7
+local MIN_DEMAND_INTERVAL = 900
+local MAX_DEMAND_INTERVAL = 7200
+local MIN_DEMAND_COVERAGE = 7200
 local floor = math.floor
 local scanQueues = {}
 local searchQuoteOrder = setmetatable({}, {__mode = "k"})
@@ -64,6 +68,11 @@ function addon.PrunePriceHistory()
             end
         else
             market.searchQuotes = nil
+        end
+        if market.saleDemand then
+            for id, sample in pairs(market.saleDemand) do
+                if day(sample.at) <= today - DEMAND_DAYS then market.saleDemand[id] = nil end
+            end
         end
         if type(market.excludedPriceDays) == "table" then
             for id, excluded in pairs(market.excludedPriceDays) do
@@ -134,7 +143,8 @@ end
 local function packedHistory(points)
     local packed = {}
     for _, point in ipairs(points) do
-        packed[#packed + 1] = ("%d,%.10f,%.10f,%.10f,%.10f,%d,%d,%d,%d;"):format(
+        -- Copper totals can exceed the client's integer format range.
+        packed[#packed + 1] = ("%d,%.10f,%.10f,%.10f,%.10f,%.0f,%d,%d,%d;"):format(
             point.day, point.low, point.high, point.open, point.close, point.sum, point.weight, point.available, point.source or 0)
         if point.minOpen then
             packed[#packed] = packed[#packed]:sub(1, -2) .. (",%.10f:%.10f:%.10f:%d:%d:%d:%d:%d;"):format(
@@ -154,6 +164,21 @@ end
 
 local function isCurrentScanRow(market, row)
     return row and row[1] == market.at and row.scanSequence == market.scanSequence
+end
+
+function addon.AuctionHouseScanQuote(id, house)
+    if house == "Neutral" then
+        local scans = addon.db.neutralScans
+        local scan = scans and scans[addon.regionRealm]
+        if not scan then return end
+        local row = scan.items[id]
+        return row and row[1], row and row[2], scan.at
+    end
+    local market = addon.db.markets[addon.regionRealm .. ":" .. house]
+    if not market then return end
+    local row = market.items[id]
+    if isCurrentScanRow(market, row) then return addon.Positive(row[3]), row[4], market.at end
+    return nil, nil, market.at
 end
 
 function addon.ScanItemCount(market)
@@ -380,14 +405,25 @@ local function enqueueScan(market, step)
 end
 
 function addon.ImportScan(rows, house, browse)
-    if not addon.IsFactionAuctionHouse(house) then return end
+    local neutral = house == "Neutral"
+    if not neutral and not addon.IsFactionAuctionHouse(house) then return end
     if type(rows) ~= "table" or not addon.db or #rows == 0 then return end
-    local market, at = addon.Market(house), GetServerTime()
+    local market
+    if neutral then
+        local db, realm = addon.db, addon.regionRealm
+        if type(db.neutralScans) ~= "table" then db.neutralScans = {} end
+        if type(db.neutralScans[realm]) ~= "table" then db.neutralScans[realm] = {items = {}} end
+        market = db.neutralScans[realm]
+    else
+        market = addon.Market(house)
+    end
+    local at = GetServerTime()
     local lastQuoteAtReceipt = lastSearchQuoteOrder
     local snapshot, counts, index, currentDay = {}, {}, 1, day(at)
-    local ordered, commitIndex, scanSequence
+    local ordered, commitIndex, scanSequence, neutralCount
+    if neutral then neutralCount = 0 end
     local function step()
-        if index == 1 then addon.PrunePriceHistory() end
+        if index == 1 and not neutral then addon.PrunePriceHistory() end
         if not ordered then
             local limit = math.min(index + 699, #rows)
             for i = index, limit do
@@ -403,8 +439,24 @@ function addon.ImportScan(rows, house, browse)
                 elseif type(info) == "table" then
                     id, buyout, quantity = addon.Positive(info[17]), addon.Positive(info[10]), addon.Positive(info[3])
                 end
-                if id and quantity then counts[id] = (counts[id] or 0) + quantity end
-                if id and buyout and quantity then
+                if neutral then
+                    if id and quantity then
+                        local entry = counts[id]
+                        if not entry then
+                            entry = {nil, 0}
+                            counts[id] = entry
+                            neutralCount = neutralCount + 1
+                        end
+                        entry[2] = entry[2] + quantity
+                        if buyout then
+                            local unit = buyout / quantity
+                            entry[1] = math.min(entry[1] or unit, unit)
+                        end
+                    end
+                elseif id and quantity then
+                    counts[id] = (counts[id] or 0) + quantity
+                end
+                if not neutral and id and buyout and quantity then
                     local unit = buyout / quantity
                     local stats = snapshot[id]
                     if not stats then
@@ -423,6 +475,16 @@ function addon.ImportScan(rows, house, browse)
             index = limit + 1
             if index <= #rows then return true end
             if not next(counts) or (market.at and market.at > at) then return end
+            if neutral then
+                if browse and looksIncomplete(neutralCount, market.count or 0) then
+                    addon.ChatMessage(L.PARTIAL_SCAN:format(addon.FormatQuantity(neutralCount),
+                        addon.FormatQuantity(market.count)), "MC -")
+                    return
+                end
+                market.items, market.at, market.count = counts, at, neutralCount
+                addon.RefreshAuctionHouseComparison()
+                return
+            end
             scanSequence = market.at == at and (market.scanSequence or 0) + 1 or nil
             local items, previousCount = {}, 0
             for id, previous in pairs(market.items) do
@@ -470,7 +532,7 @@ function addon.ImportScan(rows, house, browse)
                 if stats.stacks then
                     stacks = {}
                     for quantity, price in pairs(stats.stacks) do
-                        stacks[#stacks + 1] = ("%d,%d;"):format(quantity, price)
+                        stacks[#stacks + 1] = ("%d,%.0f;"):format(quantity, price)
                     end
                     stacks = table.concat(stacks)
                 end
@@ -523,12 +585,54 @@ function addon.ImportScan(rows, house, browse)
     enqueueScan(market, step)
 end
 
-function addon.RecordSearchQuote(id, price, quantity, tiers)
+local function recordDemand(market, id, at, price, quantity)
+    if not addon.preferences.showHistorySaleRecommendation then return end
+    market.saleDemand = market.saleDemand or {}
+    local sample = market.saleDemand[id]
+    if not sample then
+        if price and quantity then
+            market.saleDemand[id] = {at = at, price = price, quantity = quantity, days = {}}
+        end
+        return
+    end
+    local elapsed = at - sample.at
+    if price and elapsed < MIN_DEMAND_INTERVAL then return end
+
+    local date = day(at)
+    for pastDay in pairs(sample.days) do
+        if pastDay <= date - DEMAND_DAYS then sample.days[pastDay] = nil end
+    end
+    -- A new lower price changes which tier is visible at the floor.
+    if price and quantity and sample.price and price >= sample.price and elapsed <= MAX_DEMAND_INTERVAL then
+        local remaining = price == sample.price and quantity or 0
+        local totals = sample.days[date] or {0, 0}
+        totals[1] = totals[1] + math.max(0, sample.quantity - remaining)
+        totals[2] = totals[2] + elapsed
+        sample.days[date] = totals
+    end
+    sample.at, sample.price, sample.quantity = at, price, quantity
+end
+
+local function estimatedSalesPerDay(market, id, now)
+    local sample = market.saleDemand and market.saleDemand[id]
+    if not sample then return end
+    local cutoff = day(now) - DEMAND_DAYS
+    local fewer, seconds = 0, 0
+    for date, totals in pairs(sample.days) do
+        if date > cutoff then
+            fewer, seconds = fewer + totals[1], seconds + totals[2]
+        end
+    end
+    if seconds >= MIN_DEMAND_COVERAGE then return fewer * DAY / seconds end
+end
+
+function addon.RecordSearchQuote(id, price, quantity, tiers, cheapest)
     if not addon.IsFactionAuctionHouse(addon.lastHouse) then return end
     local market = addon.Market()
     local quotes = market.searchQuotes or {}
     market.searchQuotes = quotes
     local at = GetServerTime()
+    if tiers then recordDemand(market, id, at, price, cheapest) end
     local previous = quotes[id]
     if not tiers and previous and previous.tiers and at - previous.at < LIVE_QUOTE_AGE then return end
     local quote = {price = price, quantity = quantity, tiers = tiers, at = at}
@@ -752,22 +856,35 @@ function addon.AuctionCut(gross)
     return floor(gross * percent / 100)
 end
 
-function addon.SaleAssessment(id)
+function addon.SaleAssessment(id, decoded)
     local price, _, tiers, at = addon.Current(id)
     if not at or tiers == nil then return nil, "SALE_SEARCH" end
     local expiresAt = at + LIVE_QUOTE_AGE
     if GetServerTime() >= expiresAt then return nil, "SALE_STALE" end
     if not price or tiers == "" then return nil, "SALE_NO_BUYOUT", expiresAt end
 
-    local cheapest, total = 0, 0
+    local cheapest = 0
     local lowestTier = ("%.10f"):format(price)
     for tier, units in tiers:gmatch("([%d.]+),(%d+);") do
-        units = tonumber(units)
-        total = total + units
-        if tier == lowestTier then cheapest = cheapest + units end
+        if tier == lowestTier then cheapest = cheapest + tonumber(units) end
     end
-    local net = price - addon.AuctionCut(price)
-    return {price = price, cheapest = cheapest, total = total, net = net, at = at}, nil, expiresAt
+    if cheapest == 0 then return nil, "SALE_NO_BUYOUT", expiresAt end
+    local median, count, target = addon.PriorPriceMedian(id, at, decoded)
+    local guidance, deviation
+    if median then
+        local ratio = price / median
+        local buy, wait = addon.RecommendationBounds()
+        guidance = L.NORMAL_PRICE
+        if ratio <= 1 + buy / 100 then
+            guidance = L.WAIT
+        elseif ratio > 1 + wait / 100 then
+            guidance = L.SALE_ATTRACTIVE_PRICE
+        end
+        deviation = addon.FormatPriceDeviation((ratio - 1) * 100)
+    end
+    return {cheapest = cheapest, median = median, count = count, target = target,
+        salesPerDay = estimatedSalesPerDay(addon.Market(), id, GetServerTime()),
+        guidance = guidance, deviation = deviation}, nil, expiresAt
 end
 
 local function recipeDeposit(id, quantity)
@@ -864,7 +981,7 @@ local function factionCraftCost(schematic, transaction, useBagMaterials, recipeP
             estimated, limited = estimated or approximate, limited or capped
         end
     end
-    return total, estimated, limited
+    return total, estimated, limited, purchased
 end
 
 local function auctionatorRecipeQuote(recipe, recipeID, form, materialOnly)
@@ -881,9 +998,10 @@ local function auctionatorRecipeQuote(recipe, recipeID, form, materialOnly)
     if not transaction then return end
 
     local useBagMaterials = addon.preferences.useBagMaterials
-    local cost, estimated, limited = factionCraftCost(schematic, transaction, useBagMaterials, form and true or "list")
+    local cost, estimated, limited, materials = factionCraftCost(
+        schematic, transaction, useBagMaterials, form and true or "list")
     local yield = addon.Positive(schematic.quantityMin) or recipe.yield
-    if materialOnly then return cost, nil, yield, estimated, limited end
+    if materialOnly then return cost, nil, yield, estimated, limited, materials end
 
     local info = trade.GetRecipeInfo and trade.GetRecipeInfo(recipeID)
     local link
@@ -895,6 +1013,12 @@ local function auctionatorRecipeQuote(recipe, recipeID, form, materialOnly)
             and vellumID and (not useBagMaterials or bagCount(vellumID) == 0) then
             local vellum = addon.VendorBuyPrice(vellumID)
             cost = vellum and cost + vellum or nil
+            if vellum and form then
+                local material = materials[vellumID] or {quantity = 0, cost = 0}
+                material.quantity = material.quantity + 1
+                material.cost = material.cost + vellum
+                materials[vellumID] = material
+            end
         end
     else
         local reagents = transaction:CreateCraftingReagentInfoTbl()
@@ -918,7 +1042,7 @@ local function auctionatorRecipeQuote(recipe, recipeID, form, materialOnly)
             link = output and output.hyperlink
         end
     end
-    return cost, link, yield, estimated, limited
+    return cost, link, yield, estimated, limited, materials
 end
 
 function addon.RecipeQuote(recipe, recipeID, form)
@@ -929,22 +1053,24 @@ function addon.RecipeQuote(recipe, recipeID, form)
     local materialOnly = bindType ~= 0 and bindType ~= 2 and bindType ~= 3
     if materialOnly and not form then return end
 
-    local _
     if not addon.IsFactionAuctionHouse(addon.lastHouse) then
         return {output = output, materialOnly = materialOnly}
     end
-    local ok, cost, link, yield, estimated, limited = pcall(auctionatorRecipeQuote, recipe, recipeID, form, materialOnly)
+    local ok, cost, link, yield, estimated, limited, materials =
+        pcall(auctionatorRecipeQuote, recipe, recipeID, form, materialOnly)
     local usesAuctionator = ok and yield ~= nil
     if not usesAuctionator then
         yield = recipe.yield
         if (not form or not Auctionator) and recipe.ingredients then
-            cost, estimated, _, limited = addon.MaterialCost(recipe, addon.preferences.useBagMaterials, nil, nil, "list")
+            cost, estimated, materials, limited = addon.MaterialCost(
+                recipe, addon.preferences.useBagMaterials, nil, form ~= nil, "list")
         else
             cost, link = nil, nil
         end
     end
+    materials = form and cost and materials or nil
     if materialOnly then
-        return {materialOnly = true, cost = cost, estimated = estimated, limited = limited}
+        return {materialOnly = true, cost = cost, estimated = estimated, limited = limited, materials = materials}
     end
 
     local _, available = addon.Current(output)
@@ -973,7 +1099,7 @@ function addon.RecipeQuote(recipe, recipeID, form)
         and proceeds - cost - (deposit or 0) or nil
     return {output = output, cost = cost, price = price, available = available, net = net, cut = cut,
         deposit = deposit, yield = yield, estimated = estimated,
-        priceEstimated = priceEstimated, limited = limited}
+        priceEstimated = priceEstimated, limited = limited, materials = materials}
 end
 
 function addon.PriceRecommendation(ratio)
@@ -993,7 +1119,8 @@ function addon.FormatPriceDeviation(delta)
 end
 
 function addon.RecommendationLabel(guidance, count)
-    if count and count < 5 and (guidance == L.BUY or guidance == L.WAIT or guidance == L.NORMAL_PRICE) then
+    if count and count < 5 and (guidance == L.BUY or guidance == L.WAIT
+        or guidance == L.NORMAL_PRICE or guidance == L.SALE_ATTRACTIVE_PRICE) then
         return L.PROVISIONAL_RECOMMENDATION:format(guidance)
     end
     return guidance

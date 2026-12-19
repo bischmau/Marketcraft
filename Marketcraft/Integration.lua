@@ -25,7 +25,7 @@ function listener:ReceiveEvent(event, payload)
     if not rule then return end
     if rule.phase == "start" then
         local house = auctionHouseFaction() or addon.lastHouse
-        scanHouses[rule.kind] = addon.IsFactionAuctionHouse(house) and house or false
+        scanHouses[rule.kind] = addon.CanScanAuctionHouse(house) and house or false
         scanProgress[rule.kind] = scanHouses[rule.kind] and 0 or nil
     elseif rule.phase == "progress" then
         if scanProgress[rule.kind] ~= nil and type(payload) == "number" then
@@ -33,8 +33,10 @@ function listener:ReceiveEvent(event, payload)
         end
     elseif rule.phase == "failed" then
         local house = scanHouses[rule.kind]
-        if house and addon.db then
+        if addon.IsFactionAuctionHouse(house) and addon.db then
             addon.Market(house).lastScanFailureAt = GetServerTime()
+        end
+        if house and addon.db then
             addon.ChatMessage(L.SCAN_ABORTED, "MC -")
         end
         scanHouses[rule.kind] = false
@@ -199,7 +201,7 @@ end
 
 function addon.RequestScan(kind)
     if not addon.auctionOpen or InCombatLockdown() then return L.SCAN_UNAVAILABLE end
-    if not addon.IsFactionAuctionHouse(auctionHouseFaction() or addon.lastHouse) then return L.FACTION_AH_ONLY end
+    if not addon.CanScanAuctionHouse(auctionHouseFaction() or addon.lastHouse) then return L.FACTION_AH_ONLY end
     local state = Auctionator and Auctionator.State
     local fast = state and state.FullScanFrameRef
     local slow = state and state.IncrementalScanFrameRef
@@ -686,7 +688,7 @@ local function captureSearch(event, key)
     for i, price in ipairs(prices) do
         packed[i] = ("%.10f,%d;"):format(price, tiers[price])
     end
-    addon.RecordSearchQuote(id, prices[1], units, table.concat(packed))
+    addon.RecordSearchQuote(id, prices[1], units, table.concat(packed), tiers[prices[1]])
     queueRefresh()
 end
 

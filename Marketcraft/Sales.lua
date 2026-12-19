@@ -3,6 +3,7 @@ local L = addon.L
 local panel, tab, tabLibrary, list, summary, hint, search, scrollBar, estimateCheck
 local visibleRows, firstRowTop = 14, 97
 local browsingPurchases = false
+local firstTradeDay, lastTradeDay
 local sorting = {sales = {column = 5, ascending = false}, purchases = {column = 4, ascending = false}}
 
 local function itemID(link)
@@ -52,7 +53,36 @@ local function getCraftCost(sale, id)
 end
 
 local function formatMoney(value, estimated)
-    return (estimated and "≈ " or "") .. (value == 0 and "0" or addon.Money(value))
+    local text = (estimated and "≈ " or "") .. (value == 0 and "0" or addon.Money(value))
+    if value < 0 then return "|cffff6e6e" .. text .. "|r" end
+    return text
+end
+
+function addon.RecipeSalesProfit(id)
+    if not id or not addon.char then return end
+    local profit, estimated
+    local estimateEnabled = addon.char.estimateSaleProfit == true
+    local resolved = {}
+    for _, sale in ipairs(addon.char.sales or {}) do
+        local saleID = sale.itemID
+        if not saleID then
+            if resolved[sale.name] == nil then resolved[sale.name] = resolveItemID(sale.name) or false end
+            saleID = resolved[sale.name]
+        end
+        if saleID == id then
+            local cost = sale.cost
+            if cost == nil and estimateEnabled then
+                if sale.craftCost == nil then captureCraftCost(sale, id, GetServerTime(), true) end
+                local snapshot = getCraftCost(sale, id)
+                if snapshot then
+                    cost = snapshot.value
+                    estimated = true
+                end
+            end
+            if cost ~= nil then profit = (profit or 0) + sale.net - cost end
+        end
+    end
+    return profit and formatMoney(profit, estimated)
 end
 
 local function costText(group)
@@ -126,8 +156,9 @@ end
 local function showSummaryTooltip(owner)
     GameTooltip:SetOwner(owner, "ANCHOR_TOP")
     GameTooltip:AddLine(L.SALES_TITLE)
-    addon.TooltipHints(GameTooltip, "• " .. L.SALES_FOOTER_INCOME_HELP, "• " .. L.SALES_PROFIT_HELP,
-        "• " .. L.SALES_FOOTER_EXPENSES_HELP, "• " .. L.SALES_CASH_FLOW_HELP, L.SALES_LOST_DEPOSITS_HELP)
+    addon.TooltipHints(GameTooltip, "• " .. L.SALES_FOOTER_INCOME_HELP,
+        "• " .. L.SALES_FOOTER_EXPENSES_HELP, "• " .. L.SALES_CASH_FLOW_HELP,
+        "• " .. L.SALES_CRAFT_PROFIT_HELP, L.SALES_LOST_DEPOSITS_HELP)
     GameTooltip:Show()
 end
 
@@ -136,6 +167,30 @@ local function estimateDates(range, label)
     local text = addon.FormatScanTime(range.first, true)
     if range.last ~= range.first then text = text .. " – " .. addon.FormatScanTime(range.last, true) end
     return label:format(text)
+end
+
+local function tradeRecordTime(record)
+    if addon.Positive(record.expiry) and record.expiry > 30 * 86400 then
+        return record.expiry - 30 * 86400
+    end
+    return addon.Positive(record.recorded)
+end
+
+local function tradeDate(timestamp)
+    return date("!*t", timestamp + addon.ViennaOffset(timestamp))
+end
+
+local function dayKey(year, month, day)
+    return year * 10000 + month * 100 + day
+end
+
+local function inTradePeriod(record)
+    if not firstTradeDay then return true end
+    local timestamp = tradeRecordTime(record)
+    if not timestamp then return false end
+    local day = tradeDate(timestamp)
+    local key = dayKey(day.year, day.month, day.day)
+    return key >= firstTradeDay and key <= lastTradeDay
 end
 
 local function showSaleTooltip(cell)
@@ -151,6 +206,20 @@ local function showSaleTooltip(cell)
             end
         else
             GameTooltip:AddLine(group.name)
+        end
+    elseif column == 2 or column == 3 then
+        GameTooltip:AddLine(group.name)
+        GameTooltip:AddLine(L.MERCHANT_TRACK_RECENT, 1, 1, 1)
+        local records = group.purchased and group.purchases or group.sales
+        for i = 1, math.min(10, #records) do
+            local record = records[i]
+            local timestamp = tradeRecordTime(record)
+            local when = timestamp and addon.FormatScanTime(timestamp, true) or L.SALES_RECORD_DATE_UNKNOWN
+            local total = group.purchased and record.paid or record.net
+            local quantity = addon.Positive(record.quantity)
+            local details = quantity and L.MERCHANT_TRACK_ITEM:format(addon.FormatQuantity(quantity),
+                formatMoney(total / quantity)) or "—"
+            GameTooltip:AddDoubleLine(when .. " · " .. details, formatMoney(total), 1, 1, 1, 1, 1, 1)
         end
     else
         GameTooltip:AddLine(L.SALES_COLUMNS[column])
@@ -169,7 +238,7 @@ local function showSaleTooltip(cell)
             elseif group.cost ~= nil then
                 addon.TooltipValue(GameTooltip, L.SALES_COST_TOTAL, costText(group))
             end
-            addon.TooltipHints(GameTooltip, L.SALES_COST_HELP,
+            addon.TooltipHints(GameTooltip, L.SALES_COST_HELP, L.SALES_COST_OVERLAP_HELP,
                 estimateDates(group.captureDates, L.SALES_ESTIMATED_ON_CAPTURE),
                 estimateDates(group.lateDates, L.SALES_ESTIMATED_LATER))
         elseif column == 5 then
@@ -187,18 +256,27 @@ local function leaveSaleCell(cell)
     hideTooltip(cell)
 end
 
+local function addGroupSale(group, sale)
+    group.sales[#group.sales + 1] = sale
+    group.itemID = group.itemID or sale.itemID
+    group.quantity = group.quantity + (sale.quantity or 0)
+    group.missingQuantity = group.missingQuantity or sale.quantity == nil
+    group.net = group.net + sale.net
+end
+
 local function purchaseGroups(purchases, query)
     local groups, byName = {}, {}
     for i = #purchases, 1, -1 do
         local purchase = purchases[i]
         local name = recordedName(purchase)
-        if name and (query == "" or name:lower():find(query, 1, true)) then
+        if name and (query == "" or name:lower():find(query, 1, true)) and inTradePeriod(purchase) then
             local group = byName[name]
             if not group then
-                group = {name = name, purchased = true, quantity = 0, paid = 0}
+                group = {name = name, purchased = true, purchases = {}, quantity = 0, paid = 0}
                 groups[#groups + 1] = group
                 byName[name] = group
             end
+            if #group.purchases < 10 then group.purchases[#group.purchases + 1] = purchase end
             group.quantity = group.quantity + (purchase.quantity or 0)
             group.paid = group.paid + purchase.paid
             group.itemID = group.itemID or purchase.itemID
@@ -208,28 +286,52 @@ local function purchaseGroups(purchases, query)
     return groups
 end
 
+local function coveredCraftCosts(materialEvents)
+    local covered = 0
+    for _, events in pairs(materialEvents) do
+        table.sort(events, function(a, b)
+            if a.at ~= b.at then return a.at < b.at end
+            -- For simultaneous receipts, apply purchases, then resales, then craft costs.
+            return (a.unitCost or (a.quantity > 0 and -2 or -1))
+                < (b.unitCost or (b.quantity > 0 and -2 or -1))
+        end)
+        local available = 0
+        for _, event in ipairs(events) do
+            if event.unitCost then
+                local used = math.min(available, event.quantity)
+                covered = covered + used * event.unitCost
+                available = available - used
+            else
+                available = math.max(0, available + event.quantity)
+            end
+        end
+    end
+    return covered
+end
+
 local function refresh(resetScroll)
     if not panel or not panel:IsVisible() then return end
     local sales = addon.char.sales or {}
-    local profit, net, spent = 0, 0, 0
-    local estimated
+    local craftCosts, net, spent = 0, 0, 0
+    local craftProfit, estimated, latestRecorded
     local query = strtrim(search:GetText()):lower()
     local data = CreateDataProvider()
     local estimateEnabled = estimateCheck:GetChecked()
+    local materialEvents = {}
     local groups, byName, visibleGroups = {}, {}, {}
     for i = #sales, 1, -1 do
         local sale = sales[i]
+        if not browsingPurchases then
+            local recorded = addon.Positive(sale.recorded)
+            if recorded and recorded > (latestRecorded or 0) then latestRecorded = recorded end
+        end
         local group = byName[sale.name]
         if not group then
             group = {name = sale.name, sales = {}, quantity = 0, net = 0}
             groups[#groups + 1] = group
             byName[sale.name] = group
         end
-        group.sales[#group.sales + 1] = sale
-        group.itemID = group.itemID or sale.itemID
-        group.quantity = group.quantity + (sale.quantity or 0)
-        group.missingQuantity = group.missingQuantity or sale.quantity == nil
-        group.net = group.net + sale.net
+        addGroupSale(group, sale)
     end
     for _, group in ipairs(groups) do
         local shown = not browsingPurchases and (query == "" or group.name:lower():find(query, 1, true))
@@ -238,8 +340,11 @@ local function refresh(resetScroll)
             id = resolveItemID(group.name)
             group.itemID = id
         end
+        local display = shown and (firstTradeDay and {name = group.name, sales = {}, quantity = 0, net = 0} or group)
         for _, sale in ipairs(group.sales) do
             sale.itemID = sale.itemID or id
+            local visibleSale = display and (display == group or inTradePeriod(sale))
+            if visibleSale and display ~= group then addGroupSale(display, sale) end
             if estimateEnabled and sale.craftCost == nil then
                 captureCraftCost(sale, sale.itemID, GetServerTime(), true)
             end
@@ -249,54 +354,67 @@ local function refresh(resetScroll)
                 if snapshot then
                     cost = snapshot.value
                     group.estimated = true
-                    local dateKey = snapshot.late and "lateDates" or "captureDates"
-                    local range = group[dateKey] or {first = snapshot.at, last = snapshot.at}
-                    range.first = math.min(range.first, snapshot.at)
-                    range.last = math.max(range.last, snapshot.at)
-                    group[dateKey] = range
-                    if shown and snapshot.materials then
-                        group.materials = group.materials or {}
+                    if visibleSale then
+                        display.estimated = true
+                        local dateKey = snapshot.late and "lateDates" or "captureDates"
+                        local range = display[dateKey] or {first = snapshot.at, last = snapshot.at}
+                        range.first = math.min(range.first, snapshot.at)
+                        range.last = math.max(range.last, snapshot.at)
+                        display[dateKey] = range
+                    end
+                    if snapshot.materials then
+                        local at = tradeRecordTime(sale)
+                        if visibleSale then display.materials = display.materials or {} end
                         for materialID, material in pairs(snapshot.materials) do
-                            local totals = group.materials[materialID] or {quantity = 0, cost = 0}
-                            totals.quantity = totals.quantity + material.quantity
-                            totals.cost = totals.cost + material.cost
-                            group.materials[materialID] = totals
+                            if visibleSale then
+                                local totals = display.materials[materialID] or {quantity = 0, cost = 0}
+                                totals.quantity = totals.quantity + material.quantity
+                                totals.cost = totals.cost + material.cost
+                                display.materials[materialID] = totals
+                            end
+                            if at and material.quantity > 0 then
+                                local events = materialEvents[materialID] or {}
+                                events[#events + 1] = {at = at, quantity = material.quantity,
+                                    unitCost = material.cost / material.quantity}
+                                materialEvents[materialID] = events
+                            end
                         end
                     end
                 end
             end
             if cost ~= nil then
                 group.cost = (group.cost or 0) + cost
+                if visibleSale and display ~= group then display.cost = (display.cost or 0) + cost end
+                craftProfit = (craftProfit or 0) + sale.net - cost
             end
         end
-        group.profit = group.net - (group.cost or 0)
         net = net + group.net
-        profit = profit + group.profit
+        craftCosts = craftCosts + (group.cost or 0)
         estimated = estimated or group.estimated
-        if shown then
-            visibleGroups[#visibleGroups + 1] = group
+        if display and #display.sales > 0 then
+            display.profit = display.net - (display.cost or 0)
+            visibleGroups[#visibleGroups + 1] = display
         end
     end
     local purchases = addon.char.auctionPurchases or {}
-    local records = browsingPurchases and purchases or sales
-    local first = records[1]
-    local dateText = "—"
-    if first then
-        local timestamp = addon.Positive(first.recorded)
-        dateText = L.SALES_RECORD_DATE_UNKNOWN
-        if timestamp then
-            dateText = addon.FormatHistoryDate(timestamp + addon.ViennaOffset(timestamp))
-        elseif addon.Positive(first.expiry) and first.expiry > 30 * 86400 then
-            -- Older entries only stored the expiry of the 30-day AH receipt.
-            timestamp = math.floor(first.expiry - 30 * 86400)
-            dateText = addon.FormatHistoryDate(timestamp + addon.ViennaOffset(timestamp))
-            if not browsingPurchases then dateText = "≈ " .. dateText end
-        end
-    end
-    hint:SetText(L.TRADE_FIRST_RECORDED:format(dateText))
+    local matchMaterials = next(materialEvents) ~= nil
     for _, purchase in ipairs(purchases) do
         spent = spent + purchase.paid
+        if matchMaterials and addon.Positive(purchase.quantity) then
+            local id = purchase.itemID or resolveItemID(purchase.name)
+            local events = materialEvents[id]
+            local at = events and tradeRecordTime(purchase)
+            if at then events[#events + 1] = {at = at, quantity = purchase.quantity} end
+        end
+        if browsingPurchases then
+            local recorded = addon.Positive(purchase.recorded)
+            if recorded and recorded > (latestRecorded or 0) then latestRecorded = recorded end
+        end
     end
+    local records = browsingPurchases and purchases or sales
+    local dateText = latestRecorded and addon.FormatScanTime(latestRecorded, true)
+        or (#records > 0 and L.SALES_RECORD_DATE_UNKNOWN or "—")
+    hint:SetText(L.TRADE_LAST_RECORDED:format(dateText))
     if browsingPurchases then
         visibleGroups = purchaseGroups(purchases, query)
         for _, group in ipairs(visibleGroups) do
@@ -311,9 +429,35 @@ local function refresh(resetScroll)
     if resetScroll then list:SetScrollPercentage(0) end
     scrollBar:SetShown(#visibleGroups > visibleRows)
     local income = net + addon.GetMerchantTradeTotal("sale")
-    local expenses = spent + addon.GetMerchantTradeTotal("purchase") + addon.GetMerchantTradeTotal("repair")
-    summary:SetText(L.SALES_SUMMARY:format(formatMoney(income), formatMoney(profit, estimated),
-        formatMoney(expenses), formatMoney(income - expenses)))
+    local vendorSpending = addon.GetMerchantTradeTotal("purchase")
+    if matchMaterials then
+        for _, sale in ipairs(sales) do
+            local events = materialEvents[sale.itemID]
+            local at = events and tradeRecordTime(sale)
+            if at and addon.Positive(sale.quantity) then
+                events[#events + 1] = {at = at, quantity = -sale.quantity}
+            end
+        end
+        for _, sale in ipairs(addon.GetMerchantItemHistory("sale")) do
+            local events = materialEvents[sale.itemID]
+            if events and addon.Positive(sale.quantity) and addon.Positive(sale.at) then
+                events[#events + 1] = {at = sale.at, quantity = -sale.quantity}
+            end
+        end
+        if vendorSpending > 0 then
+            for _, purchase in ipairs(addon.GetMerchantItemHistory("purchase")) do
+                local events = materialEvents[purchase.itemID]
+                if events and addon.Positive(purchase.quantity) and addon.Positive(purchase.at) then
+                    events[#events + 1] = {at = purchase.at, quantity = purchase.quantity}
+                end
+            end
+        end
+    end
+    local expenses = craftCosts - coveredCraftCosts(materialEvents) + spent
+        + vendorSpending + addon.GetMerchantTradeTotal("repair")
+    local totals = L.SALES_SUMMARY:format(formatMoney(income), formatMoney(expenses, estimated),
+        formatMoney(income - expenses, estimated), craftProfit and formatMoney(craftProfit, estimated) or "—")
+    summary:SetText(firstTradeDay and L.TRADE_ALL_TOTALS:format(totals) or totals)
 end
 
 function addon.RefreshSales()
@@ -524,7 +668,7 @@ mailbox:RegisterEvent("MAIL_INBOX_UPDATE")
 mailbox:SetScript("OnEvent", scanMailbox)
 
 local columnWeights = {38, 10, 17, 16, 19}
-local function positionColumns(frame, fields)
+local function positionColumns(frame, fields, itemIcon)
     local columnSpace = math.floor(panel:GetWidth()) - 56
     if columnSpace <= 0 then return end
     local x, remaining = 13, columnSpace
@@ -533,8 +677,9 @@ local function positionColumns(frame, fields)
         field:SetShown(i <= columnCount)
         if i <= columnCount then
             local width = i == #columnWeights and remaining or math.floor(columnSpace * columnWeights[i] / 100)
-            field:SetPoint("LEFT", frame, "LEFT", x, 0)
-            field:SetWidth(width)
+            local inset = i == 1 and itemIcon and 21 or 0
+            field:SetPoint("LEFT", frame, "LEFT", x + inset, 0)
+            field:SetWidth(width - inset)
             x, remaining = x + width + 6, remaining - width
         end
     end
@@ -548,6 +693,172 @@ function addon.UpdateSalesTabVisibility()
         else panel:Hide(); addon.OpenFallbackTab() end
     end
     tab:SetShown(shown)
+end
+
+local function tradeDayLabel(key)
+    local year = math.floor(key / 10000)
+    local month = math.floor(key / 100) % 100
+    local day = key % 100
+    return L.TRADE_DATE_FORMAT:format(day, month, year)
+end
+
+local function createTradeDatePicker()
+    local toggle = CreateFrame("Button", nil, panel)
+    toggle:SetSize(24, 24)
+    toggle:SetPoint("TOPRIGHT", -13, -38)
+    toggle:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+    local strokes = {}
+    local function stroke(x, y, width, height)
+        local texture = toggle:CreateTexture(nil, "ARTWORK")
+        texture:SetPoint("TOPLEFT", x, -y)
+        texture:SetSize(width, height)
+        strokes[#strokes + 1] = texture
+    end
+    stroke(5, 6, 14, 1)
+    stroke(5, 17, 14, 1)
+    stroke(5, 7, 1, 10)
+    stroke(18, 7, 1, 10)
+    stroke(6, 10, 12, 1)
+    stroke(8, 4, 1, 4)
+    stroke(15, 4, 1, 4)
+    local label = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("RIGHT", toggle, "LEFT", -3, 0)
+    local function updateToggle()
+        for _, texture in ipairs(strokes) do
+            if firstTradeDay then texture:SetColorTexture(1, 0.82, 0.32)
+            else texture:SetColorTexture(0.82, 0.85, 0.89) end
+        end
+        label:SetText(firstTradeDay and (tradeDayLabel(firstTradeDay) .. " – " .. tradeDayLabel(lastTradeDay)) or "")
+    end
+    updateToggle()
+    toggle:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine(L.TRADE_DATE_RANGE)
+        if not firstTradeDay then GameTooltip:AddLine(L.TRADE_DATE_ALL, 1, 1, 1) end
+        GameTooltip:Show()
+    end)
+    toggle:SetScript("OnLeave", hideTooltip)
+    toggle:SetScript("OnHide", hideTooltip)
+
+    local calendar = CreateFrame("Frame", nil, panel)
+    calendar:SetSize(248, 262)
+    calendar:SetPoint("TOPRIGHT", toggle, "BOTTOMRIGHT", 0, -4)
+    calendar:SetFrameStrata("DIALOG")
+    calendar:EnableMouse(true)
+    calendar:Hide()
+    local border = calendar:CreateTexture(nil, "BACKGROUND")
+    border:SetAllPoints()
+    border:SetColorTexture(0.28, 0.32, 0.38, 1)
+    local background = calendar:CreateTexture(nil, "BORDER")
+    background:SetPoint("TOPLEFT", 1, -1)
+    background:SetPoint("BOTTOMRIGHT", -1, 1)
+    background:SetColorTexture(0.055, 0.075, 0.10, 1)
+
+    local function button(text, width, point, x, y)
+        local control = CreateFrame("Button", nil, calendar, "UIPanelButtonTemplate")
+        control:SetSize(width, 22)
+        control:SetPoint(point, x, y)
+        control:SetText(text)
+        return control
+    end
+    local previous = button("‹", 24, "TOPLEFT", 12, -9)
+    local nextMonth = button("›", 24, "TOPRIGHT", -12, -9)
+    local clear = button(L.TRADE_DATE_ALL, 104, "BOTTOMLEFT", 10, 10)
+    local apply = button(L.TRADE_DATE_APPLY, 104, "BOTTOMRIGHT", -10, 10)
+    local title = calendar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("TOP", 0, -13)
+    local selection = calendar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    selection:SetPoint("BOTTOM", 0, 40)
+
+    for index, name in ipairs(L.TRADE_WEEKDAYS) do
+        local weekday = calendar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        weekday:SetPoint("TOPLEFT", 12 + (index - 1) * 32, -40)
+        weekday:SetSize(32, 14)
+        weekday:SetText(name)
+    end
+    local days, year, month = {}
+    local draftFirst, draftLast, choosingEnd
+    local function render()
+        title:SetText(("%s %d"):format(L.TRADE_MONTHS[month], year))
+        previous:SetEnabled(year > 1970 or month > 1)
+        nextMonth:SetEnabled(year < 2099 or month < 12)
+        local first = date("*t", time({year = year, month = month, day = 1, hour = 12}))
+        local last = date("*t", time({year = year, month = month + 1, day = 0, hour = 12}))
+        local offset = (first.wday + 5) % 7
+        for index, cell in ipairs(days) do
+            local day = index - offset
+            local visible = day > 0 and day <= last.day
+            cell:SetShown(visible)
+            if visible then
+                local key = dayKey(year, month, day)
+                cell.key = key
+                cell.caption:SetText(day)
+                cell.fill:SetShown(draftFirst and key >= draftFirst and key <= (draftLast or draftFirst))
+            end
+        end
+        if choosingEnd then
+            selection:SetText(L.TRADE_DATE_END:format(tradeDayLabel(draftFirst)))
+        elseif draftFirst then
+            selection:SetText(tradeDayLabel(draftFirst) .. " – " .. tradeDayLabel(draftLast))
+        else
+            selection:SetText(L.TRADE_DATE_START)
+        end
+        apply:SetEnabled(draftFirst ~= nil)
+    end
+    for index = 1, 42 do
+        local cell = CreateFrame("Button", nil, calendar)
+        cell:SetSize(30, 22)
+        cell:SetPoint("TOPLEFT", 13 + (index - 1) % 7 * 32, -57 - math.floor((index - 1) / 7) * 24)
+        cell.fill = cell:CreateTexture(nil, "BACKGROUND")
+        cell.fill:SetAllPoints()
+        cell.fill:SetColorTexture(0.48, 0.36, 0.12, 1)
+        cell.caption = cell:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        cell.caption:SetPoint("CENTER")
+        cell:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+        cell:SetScript("OnClick", function(self)
+            if choosingEnd then
+                draftFirst, draftLast = math.min(draftFirst, self.key), math.max(draftFirst, self.key)
+                choosingEnd = false
+            else
+                draftFirst, draftLast, choosingEnd = self.key, nil, true
+            end
+            render()
+        end)
+        days[index] = cell
+    end
+    local function changeMonth(delta)
+        local index = year * 12 + month - 1 + delta
+        year, month = math.floor(index / 12), index % 12 + 1
+        render()
+    end
+    previous:SetScript("OnClick", function() changeMonth(-1) end)
+    nextMonth:SetScript("OnClick", function() changeMonth(1) end)
+    local function applyPeriod(first, last)
+        firstTradeDay, lastTradeDay = first, last
+        calendar:Hide()
+        closeCostDialog()
+        updateToggle()
+        refresh(true)
+    end
+    clear:SetScript("OnClick", function() applyPeriod() end)
+    apply:SetScript("OnClick", function() applyPeriod(draftFirst, draftLast or draftFirst) end)
+    toggle:SetScript("OnClick", function(self)
+        hideTooltip(self)
+        if calendar:IsShown() then
+            calendar:Hide()
+            return
+        end
+        draftFirst, draftLast, choosingEnd = firstTradeDay, lastTradeDay, false
+        if firstTradeDay then
+            year, month = math.floor(firstTradeDay / 10000), math.floor(firstTradeDay / 100) % 100
+        else
+            local today = tradeDate(GetServerTime())
+            year, month = today.year, today.month
+        end
+        render()
+        calendar:Show()
+    end)
+    return calendar
 end
 
 function addon.AttachSalesTab(tabs, fallbackTab, mainPanel)
@@ -585,16 +896,19 @@ function addon.AttachSalesTab(tabs, fallbackTab, mainPanel)
     estimateLabel:SetPoint("LEFT", estimateCheck, "RIGHT", 1, 0)
     estimateLabel:SetText(L.SALES_ESTIMATE)
     estimateCheck:SetHitRectInsets(0, -estimateLabel:GetStringWidth() - 3, 0, 0)
+    local function showEstimateTooltip(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine(L.SALES_ESTIMATE)
+        if not self:GetChecked() then GameTooltip:AddLine(L.SALES_ESTIMATE_DISABLED) end
+        addon.TooltipHints(GameTooltip, L.SALES_ESTIMATE_HELP)
+        GameTooltip:Show()
+    end
     estimateCheck:SetScript("OnClick", function(self)
         addon.char.estimateSaleProfit = not not self:GetChecked()
         refresh()
+        if GameTooltip:IsOwned(self) then showEstimateTooltip(self) end
     end)
-    estimateCheck:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        GameTooltip:AddLine(L.SALES_ESTIMATE)
-        addon.TooltipHints(GameTooltip, L.SALES_ESTIMATE_HELP)
-        GameTooltip:Show()
-    end)
+    estimateCheck:SetScript("OnEnter", showEstimateTooltip)
     estimateCheck:SetScript("OnLeave", hideTooltip)
     estimateCheck:SetScript("OnHide", hideTooltip)
 
@@ -618,6 +932,7 @@ function addon.AttachSalesTab(tabs, fallbackTab, mainPanel)
     end)
     hintHover:SetScript("OnLeave", hideTooltip)
     hintHover:SetScript("OnHide", hideTooltip)
+    local calendar = createTradeDatePicker()
     local merchantChecks = {}
     local purchaseLabel
     for _, kind in ipairs({"purchase", "repair", "sale"}) do
@@ -727,6 +1042,7 @@ function addon.AttachSalesTab(tabs, fallbackTab, mainPanel)
     purchasesButton:SetSize(90, 24)
     purchasesButton:SetText(L.PURCHASE_VIEW)
     local function switch(purchases)
+        calendar:Hide()
         if purchases ~= browsingPurchases then closeCostDialog() end
         browsingPurchases = purchases
         salesButton:SetEnabled(purchases)
@@ -762,33 +1078,35 @@ function addon.AttachSalesTab(tabs, fallbackTab, mainPanel)
                 row.shade:SetAllPoints()
                 row:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight", "ADD")
                 row:GetHighlightTexture():SetAlpha(0.55)
+                row.icon = row:CreateTexture(nil, "ARTWORK")
+                row.icon:SetSize(16, 16)
                 for i = 1, #columns do
                     local field = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
                     field:SetJustifyH("LEFT")
                     field:SetMaxLines(1)
                     row.fields[i] = field
-                    if i ~= 2 and i ~= 3 then
-                        local cell = CreateFrame("Button", nil, row)
-                        cell.column = i
-                        cell.marketcraftHideHistoryHint = i == 1
-                        cell:RegisterForClicks("LeftButtonUp")
-                        cell:SetPoint("LEFT", field, "LEFT")
-                        cell:SetPoint("RIGHT", field, "RIGHT")
-                        cell:SetPoint("TOP", row, "TOP")
-                        cell:SetPoint("BOTTOM", row, "BOTTOM")
-                        cell:SetScript("OnEnter", showSaleTooltip)
-                        cell:SetScript("OnLeave", leaveSaleCell)
-                        cell:SetScript("OnHide", leaveSaleCell)
-                        cell:SetScript("OnClick", function(self) clickTradeRow(self:GetParent(), self) end)
-                        row.cells[i] = cell
-                    end
+                    if i == 1 then row.icon:SetPoint("RIGHT", field, "LEFT", -5, 0) end
+                    local cell = CreateFrame("Button", nil, row)
+                    cell.column = i
+                    cell.marketcraftHideHistoryHint = i == 1
+                    cell:RegisterForClicks("LeftButtonUp")
+                    cell:SetPoint("LEFT", i == 1 and row.icon or field, "LEFT")
+                    cell:SetPoint("RIGHT", field, "RIGHT")
+                    cell:SetPoint("TOP", row, "TOP")
+                    cell:SetPoint("BOTTOM", row, "BOTTOM")
+                    cell:SetScript("OnEnter", showSaleTooltip)
+                    cell:SetScript("OnLeave", leaveSaleCell)
+                    cell:SetScript("OnHide", leaveSaleCell)
+                    cell:SetScript("OnClick", function(self) clickTradeRow(self:GetParent(), self) end)
+                    row.cells[i] = cell
                 end
             end
             for _, cell in pairs(row.cells) do leaveSaleCell(cell) end
             row.shade:SetColorTexture(0.55, 0.72, 0.8, entry.index % 2 == 0 and 0.075 or 0.025)
             row.group = group
-            positionColumns(row, row.fields)
-            for i, cell in pairs(row.cells) do cell:SetShown(not group.purchased or i == 1) end
+            positionColumns(row, row.fields, row.icon)
+            for i, cell in pairs(row.cells) do cell:SetShown(not group.purchased or i <= 3) end
+            row.icon:SetTexture(group.itemID and addon.ItemIcon(group.itemID) or 134400)
             row.fields[1]:SetText(group.name)
             local r, g, b = 1, 1, 1
             if group.itemID then r, g, b = addon.QualityColor(group.itemID) end
@@ -813,11 +1131,14 @@ function addon.AttachSalesTab(tabs, fallbackTab, mainPanel)
         view:SetElementExtent(rowHeight)
         updateHeaders()
         list:ForEachFrame(function(row)
-            if row.fields then positionColumns(row, row.fields) end
+            if row.fields then positionColumns(row, row.fields, row.icon) end
         end)
     end
     panel:SetScript("OnSizeChanged", layout)
-    panel:SetScript("OnHide", closeCostDialog)
+    panel:SetScript("OnHide", function()
+        calendar:Hide()
+        closeCostDialog()
+    end)
     panel:SetScript("OnShow", function()
         if mainPanel then mainPanel:Hide() end
         estimateCheck:SetChecked(addon.char.estimateSaleProfit == true)

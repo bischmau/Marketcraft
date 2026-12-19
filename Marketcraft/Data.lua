@@ -155,7 +155,7 @@ function addon.Init()
     for _, field in ipairs({"professions", "favorites", "merchantTracking", "merchantTransactions"}) do
         if type(addon.char[field]) ~= "table" then addon.char[field] = {} end
     end
-    for _, field in ipairs({"sales", "auctionPurchases", "merchantTotals"}) do
+    for _, field in ipairs({"sales", "auctionPurchases", "merchantTotals", "merchantPurchases", "merchantSales"}) do
         if type(addon.char[field]) ~= "table" then addon.char[field] = nil end
     end
     addon.char.alertRealm = addon.regionRealm
@@ -165,6 +165,10 @@ end
 
 function addon.IsFactionAuctionHouse(house)
     return house == "Alliance" or house == "Horde"
+end
+
+function addon.CanScanAuctionHouse(house)
+    return addon.IsFactionAuctionHouse(house) or house == "Neutral"
 end
 
 local unavailableMarket = {items = {}}

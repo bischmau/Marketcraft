@@ -1,7 +1,9 @@
 local _, addon = ...
 local L = addon.L
 local frame = CreateFrame("Frame", "MarketcraftPriceHistory", UIParent, "BackdropTemplate")
-frame:SetSize(668, 396)
+local historyWidth = 636
+local plotLeft, plotWidth = 123, historyWidth - 148
+frame:SetSize(historyWidth, 396)
 frame:SetPoint("CENTER")
 frame:SetFrameStrata("FULLSCREEN_DIALOG")
 frame:SetClampedToScreen(true)
@@ -93,7 +95,7 @@ searchPriceHover:Hide()
 searchPriceHover:SetScript("OnEnter", function(self)
     if not addon.preferences.historyTooltips then return end
     GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
-    GameTooltip:AddLine(L.LAST_SEARCH_PRICE)
+    GameTooltip:AddLine(L.UNIT_SALE_PRICE)
     addon.TooltipHint(GameTooltip, L.LAST_SEARCH_PRICE_TOOLTIP)
     GameTooltip:Show()
 end)
@@ -104,15 +106,10 @@ searchPriceHover:SetScript("OnLeave", hideSearchPriceTooltip)
 searchPriceHover:SetScript("OnHide", hideSearchPriceTooltip)
 local recommendationText = label("GameFontHighlightSmall", 0, 0, 270)
 recommendationText:ClearAllPoints()
-recommendationText:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -40, -36)
+recommendationText:SetPoint("TOPRIGHT", frame, "TOPLEFT", plotLeft + plotWidth - 1, -36)
 recommendationText:SetJustifyH("RIGHT")
-local recommendationCaption = label("GameFontHighlightSmall", 0, 0, 180)
-recommendationCaption:SetJustifyH("RIGHT")
-local recommendationSign = label("GameFontHighlight", 0, 0, 20)
-recommendationSign:SetJustifyH("RIGHT")
-local recommendationLabels = {recommendationCaption, recommendationSign, recommendationText}
 local recommendationHover = CreateFrame("Frame", nil, frame)
-recommendationHover:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -40, -34)
+recommendationHover:SetPoint("TOPRIGHT", frame, "TOPLEFT", plotLeft + plotWidth - 1, -34)
 recommendationHover:EnableMouse(true)
 recommendationHover:Hide()
 local recommendation
@@ -146,7 +143,8 @@ for i, category in ipairs({
     local button = CreateFrame("Button", nil, frame)
     button:SetSize(17, 17)
     local icon = button:CreateTexture(nil, "ARTWORK")
-    icon:SetAllPoints()
+    icon:SetPoint("TOPLEFT", 1, -1)
+    icon:SetPoint("BOTTOMRIGHT", -1, 1)
     icon:SetTexture(category[3])
     button.key, button.heading, button.preference = category[1], category[2], category[4]
     button:SetScript("OnEnter", function(self)
@@ -188,7 +186,7 @@ local function refreshUsage(id)
     usageLabel:SetShown(hasUses)
 end
 
-local summary = label("GameFontHighlight", 18, -371, 632)
+local summary = label("GameFontHighlight", 18, -371, historyWidth - 36)
 summary:SetWordWrap(false)
 summary:SetJustifyH("LEFT")
 local medianFooter = CreateFrame("Frame", nil, frame)
@@ -196,9 +194,9 @@ medianFooter:Hide()
 local medianFooterText = medianFooter:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 medianFooterText:SetPoint("LEFT")
 medianFooterText:SetWordWrap(false)
-local legend = label("GameFontHighlight", 252, -70, 340)
+local legend = label("GameFontHighlight", 252, -70, historyWidth - 328)
 legend:SetWordWrap(false)
-local plotLeft, plotWidth = 123, 520
+local iconButtonSize = 23
 local priceBottom, priceHeight = 122, 167
 local rangeButtonLeft = 15
 local priceLabelLeft = rangeButtonLeft + 5
@@ -213,7 +211,7 @@ local quantityMax = label("GameFontHighlightSmall", 18, -314, 120)
 quantityMax:SetTextColor(0.54, 0.59, 0.64)
 local help = label("GameFontHighlight", 0, 0, 250)
 help:ClearAllPoints()
-help:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -18, -371)
+help:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -54, -371)
 help:SetJustifyH("RIGHT")
 help:SetWordWrap(false)
 local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
@@ -261,22 +259,26 @@ local function showRecommendationTooltip(self)
     if not recommendation then return end
     GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
     if not recommendation.guidance then
-        GameTooltip:AddLine(L.HISTORY_MEDIAN_DAYS:format(recommendation.count, recommendation.target))
+        GameTooltip:AddLine(L.BUY_RECOMMENDATION_TITLE .. " · " .. L.HISTORY_INSUFFICIENT_DATA)
+        addon.TooltipHints(GameTooltip, L.HISTORY_MEDIAN_DAYS:format(recommendation.count, recommendation.target),
+            L.BUY_RECOMMENDATION_HINT)
         GameTooltip:Show()
         return
     end
-    GameTooltip:AddLine(recommendation.vendorPrice and L.VENDOR_CHEAPER_REASON
-        or L.RECOMMENDATION .. " · " .. addon.RecommendationLabel(recommendation.guidance, recommendation.count))
+    GameTooltip:AddLine(L.BUY_RECOMMENDATION_TITLE .. " · " ..
+        (recommendation.vendorPrice and recommendation.guidance
+            or addon.RecommendationLabel(recommendation.guidance, recommendation.count)))
     addon.TooltipValue(GameTooltip, recommendation.priceLabel, addon.WholeMoney(recommendation.price))
     if recommendation.vendorPrice then
         addon.TooltipValue(GameTooltip, L.VENDOR_BUY_PRICE, addon.Money(recommendation.vendorPrice))
+        addon.TooltipHints(GameTooltip, L.VENDOR_CHEAPER_REASON)
     else
         addon.TooltipValue(GameTooltip, L.HISTORY_MEDIAN, addon.WholeMoney(recommendation.median))
         if recommendation.period then addon.TooltipValue(GameTooltip, L.HISTORY_MEDIAN_PERIOD, recommendation.period) end
         addon.TooltipValue(GameTooltip, L.DEVIATION, recommendation.deviation)
-        if recommendation.count < recommendation.target then
-            addon.TooltipHints(GameTooltip, L.HISTORY_MEDIAN_DAYS:format(recommendation.count, recommendation.target))
-        end
+        addon.TooltipHints(GameTooltip, L.BUY_RECOMMENDATION_HINT,
+            recommendation.count < recommendation.target
+                and L.HISTORY_MEDIAN_DAYS:format(recommendation.count, recommendation.target) or nil)
     end
     GameTooltip:Show()
 end
@@ -459,21 +461,40 @@ local saleText = label("GameFontHighlightSmall", 0, 0, 315)
 saleText:ClearAllPoints()
 saleText:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -40, -50)
 saleText:SetJustifyH("RIGHT")
+saleText:SetWordWrap(false)
 local saleHover = CreateFrame("Frame", nil, frame)
-saleHover:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -40, -48)
+saleHover:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -40, -51)
 saleHover:EnableMouse(true)
 
-local sale, saleExpiresAt
+local sale, saleStatus, saleExpiresAt
+
+local function saleTitle()
+    local guidance = saleStatus and L[saleStatus]
+        or sale.guidance and addon.RecommendationLabel(sale.guidance, sale.count)
+        or L.HISTORY_INSUFFICIENT_DATA
+    return L.SELL_RECOMMENDATION_TITLE .. " · " .. guidance
+end
 
 local function showSaleTooltip(self)
-    if not addon.preferences.historyTooltips or not sale then return end
+    if not addon.preferences.historyTooltips or not (sale or saleStatus) then return end
     GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
-    GameTooltip:AddLine(L.SALE_LABEL)
-    addon.TooltipValue(GameTooltip, L.SALE_UNIT_PRICE, addon.Money(sale.price))
-    addon.TooltipValue(GameTooltip, L.SALE_COMPETITION,
-        ("%s / %s (%.0f%%)"):format(addon.FormatQuantity(sale.cheapest), addon.FormatQuantity(sale.total), 100 * sale.cheapest / sale.total))
-    addon.TooltipValue(GameTooltip, addon.preferences.includeCut and L.SALE_NET or L.SALE_NET_NO_CUT, addon.Money(sale.net))
-    addon.TooltipValue(GameTooltip, L.SALE_AS_OF, addon.FormatScanTime(sale.at, true))
+    GameTooltip:AddLine(saleTitle())
+    if not sale then
+        addon.TooltipHints(GameTooltip,
+            saleStatus == "SALE_NO_BUYOUT" and L.SALE_NO_BUYOUT_HINT or L.SALE_SEARCH_HINT)
+        GameTooltip:Show()
+        return
+    end
+    if sale.median then
+        addon.TooltipValue(GameTooltip, L.HISTORY_MEDIAN, addon.WholeMoney(sale.median))
+    end
+    addon.TooltipValue(GameTooltip, L.SALE_LOWEST_QUANTITY, addon.FormatQuantity(sale.cheapest))
+    addon.TooltipValue(GameTooltip, L.SALE_ESTIMATED_DAILY,
+        sale.salesPerDay and "≈ " .. addon.FormatQuantity(math.floor(sale.salesPerDay + 0.5)) or L.SALE_DEMAND_UNKNOWN)
+    if sale.deviation then addon.TooltipValue(GameTooltip, L.DEVIATION, sale.deviation) end
+    addon.TooltipHints(GameTooltip,
+        sale.count < sale.target and L.HISTORY_MEDIAN_DAYS:format(sale.count, sale.target) or nil,
+        sale.salesPerDay and L.SALE_DEMAND_HINT or L.SALE_DEMAND_MISSING_HINT)
     GameTooltip:Show()
 end
 
@@ -481,23 +502,26 @@ local function hideSaleTooltip(self)
     if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
 end
 
-local function refreshSale()
+local function refreshSale(decoded)
     local visible = addon.preferences.showHistorySaleRecommendation
     saleText:SetShown(visible)
     saleHover:SetShown(visible)
     if not visible then
-        sale, saleExpiresAt = nil, nil
+        sale, saleStatus, saleExpiresAt = nil, nil, nil
         return
     end
-    local status
-    sale, status, saleExpiresAt = addon.SaleAssessment(item)
-    local caption = sale and L.SALE_COMPETITION_SUMMARY:format(
-        addon.FormatQuantity(sale.cheapest), 100 * sale.cheapest / sale.total) or L[status]
-    saleText:SetText(L.SALE_LABEL .. " · " .. caption)
-    saleText:SetTextColor(0.76, 0.79, 0.83)
-    saleHover:SetSize(saleText:GetStringWidth() + 4, 16)
+    sale, saleStatus, saleExpiresAt = addon.SaleAssessment(item, decoded)
+    saleText:SetText(saleTitle())
+    local red, green, blue = 0.76, 0.79, 0.83
+    if sale and sale.guidance == L.SALE_ATTRACTIVE_PRICE then
+        red, green, blue = 0.64, 0.80, 0.68
+    elseif sale and sale.guidance == L.WAIT then
+        red, green, blue = 0.84, 0.74, 0.58
+    end
+    saleText:SetTextColor(red, green, blue)
+    saleHover:SetSize(math.min(saleText:GetStringWidth(), saleText:GetWidth()) + 4, 16)
     if GameTooltip:IsOwned(saleHover) then
-        if sale and addon.preferences.historyTooltips then showSaleTooltip(saleHover)
+        if addon.preferences.historyTooltips then showSaleTooltip(saleHover)
         else GameTooltip:Hide() end
     end
 end
@@ -563,10 +587,103 @@ end)
 craftHover:SetScript("OnLeave", hideSaleTooltip)
 craftHover:SetScript("OnHide", hideSaleTooltip)
 
+local houseOrder = {"Alliance", "Horde", "Neutral"}
+local houseLabels = {Alliance = "HOUSE_ALLIANCE", Horde = "HOUSE_HORDE", Neutral = "HOUSE_NEUTRAL"}
+local housePanel = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+housePanel:SetSize(plotWidth, 116)
+housePanel:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", plotLeft, 39)
+housePanel:SetFrameLevel(frame:GetFrameLevel() + 8)
+housePanel:SetBackdrop(frame:GetBackdrop())
+housePanel:SetBackdropColor(0.055, 0.075, 0.10, 1)
+housePanel:SetBackdropBorderColor(0.35, 0.48, 0.55)
+housePanel:EnableMouse(true)
+housePanel:Hide()
+
+local houseToggle = CreateFrame("Button", nil, frame)
+houseToggle:SetSize(iconButtonSize, iconButtonSize)
+houseToggle:SetPoint("BOTTOMRIGHT", frame, "BOTTOMLEFT", plotLeft + plotWidth, 10)
+houseToggle:SetNormalTexture("Interface\\Icons\\INV_Misc_Coin_01")
+local coin = houseToggle:GetNormalTexture()
+coin:ClearAllPoints()
+coin:SetPoint("TOPLEFT", 1, -1)
+coin:SetPoint("BOTTOMRIGHT", -1, 1)
+local coinIdleAlpha = 0.65
+coin:SetAlpha(coinIdleAlpha)
+houseToggle:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+houseToggle:SetScript("OnEnter", function(self)
+    coin:SetAlpha(1)
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText(L.HOUSE_COMPARE_TITLE)
+    GameTooltip:Show()
+end)
+local function resetHouseToggle(self)
+    coin:SetAlpha(coinIdleAlpha)
+    if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+end
+houseToggle:SetScript("OnLeave", resetHouseToggle)
+houseToggle:SetScript("OnHide", resetHouseToggle)
+houseToggle:SetScript("OnClick", function()
+    housePanel:SetShown(not housePanel:IsShown())
+    addon.RefreshAuctionHouseComparison()
+end)
+frame:HookScript("OnHide", function() housePanel:Hide() end)
+
+local houseHeadings, houseRows = {}, {}
+for column, x in ipairs({12, 96, 182, 240, 351}) do
+    local heading = housePanel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    heading:SetPoint("TOPLEFT", x, -14)
+    houseHeadings[column] = heading
+    for row = 1, #houseOrder do
+        houseRows[row] = houseRows[row] or {}
+        local cell = housePanel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        cell:SetPoint("TOPLEFT", x, -18 - row * 22)
+        houseRows[row][column] = cell
+    end
+end
+
+function addon.RefreshAuctionHouseComparison()
+    if not item or not housePanel:IsVisible() then return end
+    local reference = addon.IsFactionAuctionHouse(addon.lastHouse) and addon.lastHouse or addon.playerHouse
+    local referencePrice = addon.AuctionHouseScanQuote(item, reference)
+    if not referencePrice then
+        for _, house in ipairs(houseOrder) do
+            referencePrice = addon.AuctionHouseScanQuote(item, house)
+            if referencePrice then
+                reference = house
+                break
+            end
+        end
+    end
+    houseHeadings[1]:SetText(L.HOUSE_COMPARE_HOUSE)
+    houseHeadings[2]:SetText(L.UNIT_SALE_PRICE)
+    houseHeadings[3]:SetText(L.HOUSE_COMPARE_QUANTITY)
+    houseHeadings[4]:SetText(L.HOUSE_COMPARE_SCAN)
+    houseHeadings[5]:SetText(referencePrice and L.HOUSE_COMPARE_DELTA:format(L[houseLabels[reference]]) or "")
+    for index, house in ipairs(houseOrder) do
+        local price, quantity, at = addon.AuctionHouseScanQuote(item, house)
+        local row = houseRows[index]
+        row[1]:SetText(L[houseLabels[house]])
+        row[2]:SetText(price and addon.Money(price) or "—")
+        row[3]:SetText(quantity and addon.FormatQuantity(quantity) or (at and "0" or "—"))
+        row[4]:SetText(at and addon.FormatScanTime(at, true) or "—")
+        local delta = "—"
+        if price and referencePrice and house ~= reference then
+            local difference = price - referencePrice
+            local money = addon.Money(difference)
+            delta = ("%s%s (%+.0f%%)"):format(difference > 0 and money ~= "" and "+" or "",
+                money ~= "" and money or "0", 100 * difference / referencePrice)
+        end
+        row[5]:SetText(delta)
+    end
+end
+
 function addon.RefreshHistory()
     if not item or not frame:IsShown() then return end
+    local showHouseComparison = addon.preferences.showAuctionHouseComparison
+    houseToggle:SetShown(showHouseComparison)
+    if not showHouseComparison then housePanel:Hide() end
+    addon.RefreshAuctionHouseComparison()
     refreshUsage(item)
-    refreshSale()
     local comparison, hasRecipe, limited
     if addon.preferences.showCraftComparison then
         comparison, hasRecipe, limited = addon.CraftComparison(item)
@@ -577,7 +694,6 @@ function addon.RefreshHistory()
         local difference = comparison.buy - comparison.cost
         caption = difference > 0 and L.CRAFT_COMPARE_MAKE_CHEAPER
             or difference < 0 and L.CRAFT_COMPARE_BUY_CHEAPER or L.CRAFT_COMPARE_SAME_COST
-        if comparison.estimated or comparison.buyEstimated then caption = L.TRADE_STOCK_ESTIMATE:format(caption) end
     end
     craftText:SetText(caption)
     craftHover:SetSize(craftText:GetStringWidth() + 4, 14)
@@ -585,6 +701,7 @@ function addon.RefreshHistory()
     craftText:ClearAllPoints()
     craftText:SetPoint("BOTTOMRIGHT", vendorMarker, "BOTTOMRIGHT")
     local decoded = addon.History(item, days == 7 and 20 or 30)
+    refreshSale(decoded)
     local graphHistory = addon.VisibleHistory(item, days == 7 and days or 30, false, decoded)
     local points = days == 7 and graphHistory or addon.HistoryWindow(graphHistory, days)
     local included = addon.PriceAnalysisHistory(item, points)
@@ -593,8 +710,7 @@ function addon.RefreshHistory()
     local _, available = addon.ScanQuote(item)
     local scanPrice, _, _, quoteAt, source = addon.LatestPrice(item)
     local scanAt = addon.Market().at
-    local priceLabel = source == "auctionator" and L.UNIT_SALE_PRICE
-        or source == "search" and L.LAST_SEARCH_PRICE or L.LAST_SCAN_PRICE
+    local priceLabel = (source == "auctionator" or source == "search") and L.UNIT_SALE_PRICE or L.LAST_SCAN_PRICE
     local vendor = addon.Positive(select(11, C_Item.GetItemInfo(item)))
     vendorNoticeExpiresAt = nil
     if source ~= "auctionator" and vendor and scanPrice and scanPrice < vendor and quoteAt and quoteAt > 0
@@ -624,17 +740,8 @@ function addon.RefreshHistory()
         local deviation = ratio and addon.FormatPriceDeviation((ratio - 1) * 100) or ""
         recommendation = { price = scanPrice, median = median, count = count, target = target, period = referencePeriod,
             guidance = guidance, deviation = deviation, priceLabel = priceLabel, vendorPrice = cheaperVendor }
-        local sign, digits = deviation:match("^([+-])(.*)$")
-        recommendationText:SetText(digits or deviation)
-        recommendationSign:SetText(sign or "")
-        recommendationCaption:SetText(cheaperVendor and guidance or addon.RecommendationLabel(guidance, count) .. " ·")
-        local valueWidth = recommendationText:GetStringWidth()
-        local signWidth = recommendationSign:GetStringWidth()
-        recommendationSign:ClearAllPoints()
-        recommendationSign:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -39 - valueWidth, -35)
-        recommendationCaption:ClearAllPoints()
-        recommendationCaption:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -42 - valueWidth - signWidth, -36)
-        recommendationHover:SetSize(recommendationCaption:GetStringWidth() + valueWidth + signWidth + 7, 17)
+        recommendationText:SetText(L.BUY_RECOMMENDATION_TITLE .. " · " .. addon.RecommendationLabel(guidance, count))
+        recommendationHover:SetSize(recommendationText:GetStringWidth() + 4, 17)
         recommendationHover:Show()
         if GameTooltip:IsOwned(recommendationHover) then showRecommendationTooltip(recommendationHover) end
         local red, green, blue = 0.76, 0.79, 0.83
@@ -643,13 +750,13 @@ function addon.RefreshHistory()
         elseif guidance == L.WAIT or cheaperVendor then
             red, green, blue = 0.84, 0.74, 0.58
         end
-        for _, text in ipairs(recommendationLabels) do text:SetTextColor(red, green, blue) end
+        recommendationText:SetTextColor(red, green, blue)
     else
         recommendation = nil
-        for _, text in ipairs(recommendationLabels) do text:SetText("") end
+        recommendationText:SetText("")
         if addon.preferences.showHistoryBuyRecommendation and count and count < 3 then
             recommendation = {count = count, target = target}
-            recommendationText:SetText(L.HISTORY_INSUFFICIENT_DATA)
+            recommendationText:SetText(L.BUY_RECOMMENDATION_TITLE .. " · " .. L.HISTORY_INSUFFICIENT_DATA)
             recommendationText:SetTextColor(0.65, 0.69, 0.73)
             recommendationHover:SetSize(recommendationText:GetStringWidth() + 4, 17)
             recommendationHover:Show()
@@ -664,7 +771,7 @@ function addon.RefreshHistory()
     local priceWidth = math.min(320, scanPriceText:GetStringWidth())
     searchPriceHover:SetSize(priceWidth, 16)
     searchPriceHover:SetShown(source == "search" and scanPrice ~= nil and addon.preferences.historyTooltips)
-    local leftHeaderWidth = 565 - priceWidth
+    local leftHeaderWidth = historyWidth - 103 - priceWidth
     title:SetWidth(leftHeaderWidth)
     itemIcon:SetTexture(addon.ItemIcon(item))
     local name = addon.ShortItemName(item)
@@ -700,7 +807,7 @@ function addon.RefreshHistory()
         summary:SetWidth(370)
         summary:SetText(addon.IsFactionAuctionHouse(addon.lastHouse) and L.NO_HISTORY or L.FACTION_AH_ONLY)
         help:ClearAllPoints()
-        help:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -18, -371)
+        help:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -54, -371)
         help:SetJustifyH("RIGHT")
         help:SetWidth(250)
         help:SetText(addon.IsFactionAuctionHouse(addon.lastHouse) and L.HISTORY_HELP or "")
@@ -714,7 +821,7 @@ function addon.RefreshHistory()
         scanSummary = L.LISTED_PREFIX .. addon.FormatQuantity(available)
     end
     local windowMedian, firstVisibleDay, lastVisibleDay = addon.HistoryWindowMedian(included)
-    summary:SetWidth(632)
+    summary:SetWidth(historyWidth - 36)
     summary:SetText(scanSummary)
     if windowMedian then
         local prefix = scanSummary ~= "" and "·    " or ""
@@ -937,7 +1044,7 @@ local lineButton = button(L.LINE_BUTTON, 129, function() days = LONG_RANGE; addo
 
 local alertDialog
 local alertButton = CreateFrame("Button", "MarketcraftPriceAlertButton", frame)
-alertButton:SetSize(23, 23)
+alertButton:SetSize(iconButtonSize, iconButtonSize)
 alertButton:SetPoint("TOPRIGHT", frame, "TOPLEFT", plotLeft + plotWidth, -65)
 alertButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 local bell = alertButton:CreateTexture(nil, "ARTWORK")
@@ -1220,7 +1327,13 @@ end
 
 function addon.HasPriceHistory(id)
     if not addon.db or not addon.Positive(id) then return false end
-    return addon.Positive(addon.LatestPrice(id)) ~= nil or #addon.VisibleHistory(id, LONG_RANGE) > 0
+    if addon.auctionOpen and addon.lastHouse == "Neutral" then return true end
+    if addon.Positive(addon.LatestPrice(id)) or #addon.VisibleHistory(id, LONG_RANGE) > 0 then return true end
+    if not addon.preferences.showAuctionHouseComparison then return false end
+    for _, house in ipairs(houseOrder) do
+        if addon.AuctionHouseScanQuote(id, house) then return true end
+    end
+    return false
 end
 
 function addon.OpenPricedHistory(id)

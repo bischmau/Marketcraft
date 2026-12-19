@@ -16,6 +16,23 @@ function addon.GetMerchantTransactions(kind)
     return history and history[kind]
 end
 
+function addon.GetMerchantItemHistory(kind)
+    local char = addon.char
+    local field = kind == "purchase" and "merchantPurchases" or "merchantSales"
+    local history = char[field]
+    if not history then
+        history = {}
+        char[field] = history
+        for _, entry in ipairs(addon.GetMerchantTransactions(kind) or {}) do
+            local id = tonumber(entry.label:match("item:(%d+)"))
+            if id then
+                history[#history + 1] = {itemID = id, quantity = entry.quantity, at = entry.at}
+            end
+        end
+    end
+    return history
+end
+
 local function totals()
     local char = addon.char
     if not char.merchantTotals then
@@ -39,13 +56,21 @@ function addon.GetMerchantTradeTotal(kind)
     return addon.GetMerchantRecordedTotal(kind)
 end
 
-local function record(kind, label, quantity, copper)
+local function record(kind, label, quantity, copper, id)
     local char = addon.char
     local tradeTotals = totals()
     char.merchantTransactions = char.merchantTransactions or {}
     local entries = char.merchantTransactions[kind] or {}
     char.merchantTransactions[kind] = entries
-    entries[#entries + 1] = {label = label, quantity = quantity, copper = copper, at = GetServerTime()}
+    local at = GetServerTime()
+    if kind == "purchase" or kind == "sale" then
+        id = id or tonumber(label:match("item:(%d+)"))
+        if id then
+            local history = addon.GetMerchantItemHistory(kind)
+            history[#history + 1] = {itemID = id, quantity = quantity, at = at}
+        end
+    end
+    entries[#entries + 1] = {label = label, quantity = quantity, copper = copper, at = at}
     if #entries > 10 then table.remove(entries, 1) end
     tradeTotals[kind] = (tradeTotals[kind] or 0) + copper
     addon.RefreshSales()
@@ -175,7 +200,7 @@ local function reconcile(closing)
         end
     elseif purchases and copper < 0 and not repairRequested and purchasesMatch(before.counts, after.counts, -copper) then
         for _, purchase in ipairs(purchases) do
-            record("purchase", purchase.link, purchase.quantity, purchase.price)
+            record("purchase", purchase.link, purchase.quantity, purchase.price, purchase.id)
         end
     elseif purchases and not closing and copper <= 0 and not repairRequested and GetTime() < purchaseDeadline then
         timer = C_Timer.NewTimer(0.2, function() reconcile() end)
