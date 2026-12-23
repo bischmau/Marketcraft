@@ -51,14 +51,44 @@ function addon.GetMerchantRecordedTotal(kind)
     return totals()[kind] or 0
 end
 
-function addon.GetMerchantTradeTotal(kind)
+local function addDailyAmount(daily, kind, at, copper)
+    local day = addon.TradeDayKey(at)
+    local amounts = daily[kind] or {}
+    amounts[day] = (amounts[day] or 0) + copper
+    daily[kind] = amounts
+end
+
+local function dailyTotals()
+    local char = addon.char
+    if not char.merchantDailyTotals then
+        local daily = {}
+        for kind, entries in pairs(char.merchantTransactions or {}) do
+            for _, entry in ipairs(entries) do
+                if addon.Positive(entry.at) then addDailyAmount(daily, kind, entry.at, entry.copper) end
+            end
+        end
+        char.merchantDailyTotals = daily
+    end
+    return char.merchantDailyTotals
+end
+
+function addon.GetMerchantTradeTotal(kind, firstDay, lastDay)
     if not addon.IsMerchantTrackingEnabled(kind) then return 0 end
-    return addon.GetMerchantRecordedTotal(kind)
+    if not firstDay then return addon.GetMerchantRecordedTotal(kind) end
+    local total = 0
+    local amounts = dailyTotals()[kind]
+    if amounts then
+        for day, copper in pairs(amounts) do
+            if day >= firstDay and day <= lastDay then total = total + copper end
+        end
+    end
+    return total
 end
 
 local function record(kind, label, quantity, copper, id)
     local char = addon.char
     local tradeTotals = totals()
+    local daily = dailyTotals()
     char.merchantTransactions = char.merchantTransactions or {}
     local entries = char.merchantTransactions[kind] or {}
     char.merchantTransactions[kind] = entries
@@ -73,6 +103,7 @@ local function record(kind, label, quantity, copper, id)
     entries[#entries + 1] = {label = label, quantity = quantity, copper = copper, at = at}
     if #entries > 10 then table.remove(entries, 1) end
     tradeTotals[kind] = (tradeTotals[kind] or 0) + copper
+    addDailyAmount(daily, kind, at, copper)
     addon.RefreshSales()
 end
 

@@ -438,7 +438,20 @@ local function details(button)
         end
         local profitIndex = GameTooltip.NumLines and GameTooltip:NumLines()
         local line = profitIndex and _G["GameTooltipTextRight" .. profitIndex]
+        local width
         if line then
+            for index = profitIndex - 3, profitIndex do
+                local amount = _G["GameTooltipTextRight" .. index]
+                if amount then
+                    local amountWidth = amount:GetStringWidth()
+                    -- Tooltip font strings can return protected measurements.
+                    if not (issecretvalue and issecretvalue(amountWidth)) then
+                        width = math.max(width or 0, amountWidth)
+                    end
+                end
+            end
+        end
+        if width then
             if not profitDivider then
                 profitDivider = GameTooltip:CreateTexture(nil, "ARTWORK")
                 profitDivider:SetColorTexture(0.65, 0.58, 0.45, 0.45)
@@ -447,14 +460,11 @@ local function details(button)
                 GameTooltip:HookScript("OnHide", function() profitDivider:Hide() end)
             end
             profitDivider:ClearAllPoints()
-            local width = line:GetStringWidth()
-            for index = profitIndex - 3, profitIndex - 1 do
-                local amount = _G["GameTooltipTextRight" .. index]
-                if amount then width = math.max(width, amount:GetStringWidth()) end
-            end
             profitDivider:SetWidth(width + 4)
             profitDivider:SetPoint("BOTTOMRIGHT", line, "TOPRIGHT", 0, 0)
             profitDivider:Show()
+        elseif profitDivider then
+            profitDivider:Hide()
         end
         if addon.preferences.depositDuration ~= 0 then
             addon.TooltipValue(GameTooltip, L.DEPOSIT, money(quote.deposit and -quote.deposit))
@@ -852,7 +862,7 @@ function addon.AttachTab()
             end
             local firstColumn = isFirstColumn(rowCursorX(self))
             local plainClick = not IsControlKeyDown()
-            if IsAltKeyDown() then addon.OpenPricedHistory(entry.id)
+            if IsAltKeyDown() then addon.OpenPricedHistory(entry.id, true)
             elseif IsShiftKeyDown() or (plainClick and firstColumn and mode == "favorites") then
                 local message = addon.SearchItem(entry.id)
                 if message then hint:SetText(message) end

@@ -155,7 +155,8 @@ function addon.Init()
     for _, field in ipairs({"professions", "favorites", "merchantTracking", "merchantTransactions"}) do
         if type(addon.char[field]) ~= "table" then addon.char[field] = {} end
     end
-    for _, field in ipairs({"sales", "auctionPurchases", "merchantTotals", "merchantPurchases", "merchantSales"}) do
+    for _, field in ipairs({"sales", "auctionPurchases", "merchantTotals", "merchantDailyTotals",
+        "merchantPurchases", "merchantSales"}) do
         if type(addon.char[field]) ~= "table" then addon.char[field] = nil end
     end
     addon.char.alertRealm = addon.regionRealm
@@ -277,6 +278,11 @@ function addon.ViennaOffset(timestamp)
         summer = (utc.month == 3 and pastTransition) or (utc.month == 10 and not pastTransition)
     end
     return summer and 7200 or 3600
+end
+
+function addon.TradeDayKey(timestamp)
+    local day = date("!*t", timestamp + addon.ViennaOffset(timestamp))
+    return day.year * 10000 + day.month * 100 + day.day
 end
 
 local dateFormats = {dayDot = "%d.%m.", monthSlash = "%m/%d", daySlash = "%d/%m"}

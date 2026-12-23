@@ -24,7 +24,6 @@ local function isFinishedCraft(id)
 end
 
 local function captureCraftCost(sale, id, at, late)
-    sale.craftCost = false
     local eligible = isFinishedCraft(id)
     if eligible == false or not sale.quantity then return end
     local cost, produced, materials = addon.ItemCraftingCost(id, sale.quantity, true, true)
@@ -39,6 +38,10 @@ local function captureCraftCost(sale, id, at, late)
 end
 
 local function getCraftCost(sale, id)
+    if not sale.craftCost then
+        -- Older saves also used false when the item or its prices were unavailable.
+        captureCraftCost(sale, id, GetServerTime(), true)
+    end
     local snapshot = sale.craftCost
     if snapshot and snapshot.pending then
         local eligible = isFinishedCraft(id)
@@ -72,7 +75,6 @@ function addon.RecipeSalesProfit(id)
         if saleID == id then
             local cost = sale.cost
             if cost == nil and estimateEnabled then
-                if sale.craftCost == nil then captureCraftCost(sale, id, GetServerTime(), true) end
                 local snapshot = getCraftCost(sale, id)
                 if snapshot then
                     cost = snapshot.value
@@ -188,8 +190,7 @@ local function inTradePeriod(record)
     if not firstTradeDay then return true end
     local timestamp = tradeRecordTime(record)
     if not timestamp then return false end
-    local day = tradeDate(timestamp)
-    local key = dayKey(day.year, day.month, day.day)
+    local key = addon.TradeDayKey(timestamp)
     return key >= firstTradeDay and key <= lastTradeDay
 end
 
@@ -299,7 +300,7 @@ local function coveredCraftCosts(materialEvents)
         for _, event in ipairs(events) do
             if event.unitCost then
                 local used = math.min(available, event.quantity)
-                covered = covered + used * event.unitCost
+                if event.inPeriod then covered = covered + used * event.unitCost end
                 available = available - used
             else
                 available = math.max(0, available + event.quantity)
@@ -343,17 +344,16 @@ local function refresh(resetScroll)
         local display = shown and (firstTradeDay and {name = group.name, sales = {}, quantity = 0, net = 0} or group)
         for _, sale in ipairs(group.sales) do
             sale.itemID = sale.itemID or id
-            local visibleSale = display and (display == group or inTradePeriod(sale))
+            local inPeriod = inTradePeriod(sale)
+            local visibleSale = display and inPeriod
             if visibleSale and display ~= group then addGroupSale(display, sale) end
-            if estimateEnabled and sale.craftCost == nil then
-                captureCraftCost(sale, sale.itemID, GetServerTime(), true)
-            end
+            if inPeriod then net = net + sale.net end
             local cost = sale.cost
             if cost == nil and estimateEnabled then
                 local snapshot = getCraftCost(sale, sale.itemID)
                 if snapshot then
                     cost = snapshot.value
-                    group.estimated = true
+                    if inPeriod then estimated = true end
                     if visibleSale then
                         display.estimated = true
                         local dateKey = snapshot.late and "lateDates" or "captureDates"
@@ -375,7 +375,7 @@ local function refresh(resetScroll)
                             if at and material.quantity > 0 then
                                 local events = materialEvents[materialID] or {}
                                 events[#events + 1] = {at = at, quantity = material.quantity,
-                                    unitCost = material.cost / material.quantity}
+                                    unitCost = material.cost / material.quantity, inPeriod = inPeriod}
                                 materialEvents[materialID] = events
                             end
                         end
@@ -385,12 +385,12 @@ local function refresh(resetScroll)
             if cost ~= nil then
                 group.cost = (group.cost or 0) + cost
                 if visibleSale and display ~= group then display.cost = (display.cost or 0) + cost end
-                craftProfit = (craftProfit or 0) + sale.net - cost
+                if inPeriod then
+                    craftCosts = craftCosts + cost
+                    craftProfit = (craftProfit or 0) + sale.net - cost
+                end
             end
         end
-        net = net + group.net
-        craftCosts = craftCosts + (group.cost or 0)
-        estimated = estimated or group.estimated
         if display and #display.sales > 0 then
             display.profit = display.net - (display.cost or 0)
             visibleGroups[#visibleGroups + 1] = display
@@ -399,7 +399,7 @@ local function refresh(resetScroll)
     local purchases = addon.char.auctionPurchases or {}
     local matchMaterials = next(materialEvents) ~= nil
     for _, purchase in ipairs(purchases) do
-        spent = spent + purchase.paid
+        if inTradePeriod(purchase) then spent = spent + purchase.paid end
         if matchMaterials and addon.Positive(purchase.quantity) then
             local id = purchase.itemID or resolveItemID(purchase.name)
             local events = materialEvents[id]
@@ -428,8 +428,8 @@ local function refresh(resetScroll)
     list:SetDataProvider(data, not resetScroll)
     if resetScroll then list:SetScrollPercentage(0) end
     scrollBar:SetShown(#visibleGroups > visibleRows)
-    local income = net + addon.GetMerchantTradeTotal("sale")
-    local vendorSpending = addon.GetMerchantTradeTotal("purchase")
+    local income = net + addon.GetMerchantTradeTotal("sale", firstTradeDay, lastTradeDay)
+    local vendorSpending = addon.GetMerchantTradeTotal("purchase", firstTradeDay, lastTradeDay)
     if matchMaterials then
         for _, sale in ipairs(sales) do
             local events = materialEvents[sale.itemID]
@@ -444,7 +444,7 @@ local function refresh(resetScroll)
                 events[#events + 1] = {at = sale.at, quantity = -sale.quantity}
             end
         end
-        if vendorSpending > 0 then
+        if addon.IsMerchantTrackingEnabled("purchase") and addon.GetMerchantRecordedTotal("purchase") > 0 then
             for _, purchase in ipairs(addon.GetMerchantItemHistory("purchase")) do
                 local events = materialEvents[purchase.itemID]
                 if events and addon.Positive(purchase.quantity) and addon.Positive(purchase.at) then
@@ -454,10 +454,10 @@ local function refresh(resetScroll)
         end
     end
     local expenses = craftCosts - coveredCraftCosts(materialEvents) + spent
-        + vendorSpending + addon.GetMerchantTradeTotal("repair")
+        + vendorSpending + addon.GetMerchantTradeTotal("repair", firstTradeDay, lastTradeDay)
     local totals = L.SALES_SUMMARY:format(formatMoney(income), formatMoney(expenses, estimated),
         formatMoney(income - expenses, estimated), craftProfit and formatMoney(craftProfit, estimated) or "—")
-    summary:SetText(firstTradeDay and L.TRADE_ALL_TOTALS:format(totals) or totals)
+    summary:SetText(totals)
 end
 
 function addon.RefreshSales()
@@ -517,7 +517,7 @@ local function clickTradeRow(row, cell)
         local message = addon.SearchItem(group.itemID)
         if message then addon.ChatMessage(message, "MC -") end
     else
-        addon.OpenPricedHistory(group.itemID)
+        addon.OpenPricedHistory(group.itemID, IsAltKeyDown())
     end
 end
 
@@ -525,12 +525,12 @@ local function anonymousInvoiceKey(key)
     return (key:gsub("^([^\031]*)\031[^\031]*\031", "%1\031\031", 1))
 end
 
-local function indexInvoices(records, bounds)
+local function indexInvoices(records, bounds, tolerance)
     local byKey = {}
     if not bounds then return byKey end
     for i, record in ipairs(records) do
         if type(record.key) == "string" and type(record.expiry) == "number"
-            and record.expiry >= bounds.first - 10 and record.expiry <= bounds.last + 10 then
+            and record.expiry >= bounds.first - tolerance and record.expiry <= bounds.last + tolerance then
             local key = anonymousInvoiceKey(record.key)
             local bucket = byKey[key] or {}
             byKey[key] = bucket
@@ -540,69 +540,198 @@ local function indexInvoices(records, bounds)
     return byKey
 end
 
-local function findInvoice(records, lookup, matched, fingerprint, expiry)
+local function findInvoice(records, lookup, matched, fingerprint, expiry, quantity)
     local anonymous = anonymousInvoiceKey(fingerprint)
     -- Recent invoices often match near the end. Build the index only once
     -- repeated lookups have already traversed the equivalent of the ledger.
     if not lookup.byKey and lookup.visited >= #records and #records > 0 then
-        lookup.byKey = indexInvoices(records, lookup.bounds)
+        lookup.byKey = indexInvoices(records, lookup.bounds, lookup.tolerance)
     end
     local bucket = lookup.byKey and lookup.byKey[anonymous]
     if lookup.byKey and not bucket then return end
     local count = #(bucket or records)
-    local fallback, closest
+    local exact, exactDistance, fallback, closest
     for index = count, 1, -1 do
         local i = bucket and bucket[index] or index
         local record = records[i]
-        if not matched[i] and record.key and record.expiry then
+        if not matched[i] and not record.mailGone and record.key and record.expiry
+            and (not quantity or not record.quantity or record.quantity == quantity) then
             local distance = math.abs(record.expiry - expiry)
-            if distance <= 10 then
+            if distance <= lookup.tolerance then
                 if record.key == fingerprint then
-                    if not bucket then lookup.visited = lookup.visited + count - index + 1 end
-                    return i
-                end
-                local compatible = record.key == anonymous
-                    or (fingerprint == anonymous and (bucket or anonymousInvoiceKey(record.key) == anonymous))
-                if compatible and (not closest or distance < closest) then
-                    fallback, closest = i, distance
+                    if not exactDistance or distance < exactDistance then
+                        exact, exactDistance = i, distance
+                    end
+                else
+                    local compatible = record.key == anonymous
+                        or (fingerprint == anonymous and (bucket or anonymousInvoiceKey(record.key) == anonymous))
+                    if compatible and (not closest or distance < closest) then
+                        fallback, closest = i, distance
+                    end
                 end
             end
         end
     end
     if not bucket then lookup.visited = lookup.visited + count end
+    if exact then return exact end
     -- Keep the complete identity when WoW fills in the counterparty later.
     if fallback and fingerprint ~= anonymous then records[fallback].key = fingerprint end
     return fallback
 end
 
-local function scanMailbox()
+local mailLifetime = 30 * 86400
+local purchaseMailTolerance = 300
+local saleMailTolerance = 10
+local mailSnapshot = {}
+local visibleSaleMail = {}
+
+local function mailboxExpiry(nextSnapshot, receipt, now)
+    local identity = receipt.kind .. "\031" .. anonymousInvoiceKey(receipt.key)
+    local previous = mailSnapshot[identity]
+    local entries = nextSnapshot[identity] or {}
+    nextSnapshot[identity] = entries
+    local estimated = now + receipt.daysLeft * 86400
+    local best, bestDistance, bestExact
+    -- Cached listings can retain their remaining time even after closing the inbox.
+    -- Consume each previous occurrence once, independently of its inbox index.
+    if previous then
+        for i = 1, #previous do
+            local entry = previous[i]
+            local exact = entry.counterparty == receipt.counterparty
+            local durationDelta = math.abs(entry.daysLeft - receipt.daysLeft) * 86400
+            local expiryDelta = math.abs(entry.estimated - estimated)
+            local distance = durationDelta <= 1 and durationDelta or expiryDelta
+            local compatible = exact or entry.counterparty == "" or receipt.counterparty == ""
+            if compatible and entry.expiry >= now
+                and (durationDelta <= 1 or (receipt.kind == "seller" and expiryDelta <= saleMailTolerance))
+                and (not best or (exact and not bestExact) or (exact == bestExact and distance < bestDistance)) then
+                best, bestDistance, bestExact = i, distance, exact
+            end
+        end
+    end
+    local entry = best and table.remove(previous, best)
+    local expiry = entry and entry.expiry or estimated
+    entries[#entries + 1] = {daysLeft = receipt.daysLeft, estimated = estimated, expiry = expiry,
+        counterparty = receipt.counterparty ~= "" and receipt.counterparty or (entry and entry.counterparty or "")}
+    return expiry
+end
+
+function addon.RecordAuctionPurchase(purchase)
+    if not addon.char or not addon.Positive(purchase.itemID) or not addon.Positive(purchase.paid) then return end
+    local purchases = addon.char.auctionPurchases or {}
+    addon.char.auctionPurchases = purchases
+    purchase.name = addon.Name(purchase.itemID)
+    purchase.recorded = GetServerTime()
+    purchase.receipts = {}
+    purchases[#purchases + 1] = purchase
+    refresh()
+end
+
+local function linkPurchaseReceipt(candidates, receipt)
+    local best, bestDistance, bestWhole
+    for _, purchase in ipairs(candidates) do
+        local sameItem = receipt.itemID and receipt.itemID == purchase.itemID
+            or not receipt.itemID and receipt.name == purchase.name
+        local quantity = purchase.quantity and purchase.quantity - (purchase.receivedQuantity or 0)
+        local paid = purchase.paid - (purchase.receivedCopper or 0)
+        local distance = math.abs(receipt.expiry - mailLifetime - purchase.recorded)
+        local whole = paid == receipt.paid and (not quantity or not receipt.quantity or quantity == receipt.quantity)
+        local partial = purchase.commodity and quantity and receipt.quantity
+            and receipt.quantity < quantity and receipt.paid < paid
+        if sameItem and (whole or partial) and distance <= purchaseMailTolerance and
+            (not best or (whole and not bestWhole) or (whole == bestWhole and distance < bestDistance)) then
+            best, bestDistance, bestWhole = purchase, distance, whole
+        end
+    end
+    if not best then return end
+    best.receipts[#best.receipts + 1] = receipt
+    best.receivedQuantity = (best.receivedQuantity or 0) + (receipt.quantity or 0)
+    best.receivedCopper = (best.receivedCopper or 0) + receipt.paid
+    best.quantity = best.quantity or receipt.quantity
+    best.name = receipt.name
+    return true
+end
+
+local function reconcilePurchaseMail(purchases, buyers, bounds)
+    if #buyers == 0 then return end
+    local linked, candidates = {}, {}
+    for _, purchase in ipairs(purchases) do
+        if purchase.receipts and purchase.recorded >= bounds.first - mailLifetime - purchaseMailTolerance
+            and purchase.recorded <= bounds.last - mailLifetime + purchaseMailTolerance then
+            for _, receipt in ipairs(purchase.receipts) do linked[#linked + 1] = receipt end
+            if (purchase.receivedCopper or 0) < purchase.paid then candidates[#candidates + 1] = purchase end
+        end
+    end
+    local linkedLookup = {bounds = bounds, visited = 0, tolerance = purchaseMailTolerance}
+    local historicalLookup = {bounds = bounds, visited = 0, tolerance = purchaseMailTolerance}
+    local matchedLinked, matchedHistorical = {}, {}
+    local changed
+    -- Reserve receipts already linked to direct purchases before allocating new ones.
+    for _, receipt in ipairs(buyers) do
+        local existing = findInvoice(linked, linkedLookup, matchedLinked, receipt.key, receipt.expiry, receipt.quantity)
+        if existing then
+            matchedLinked[existing] = true
+            receipt.matched = true
+        end
+    end
+    for _, receipt in ipairs(buyers) do
+        if not receipt.matched then
+            local existing = findInvoice(purchases, historicalLookup, matchedHistorical, receipt.key, receipt.expiry,
+                receipt.quantity)
+            if existing then
+                local purchase = purchases[existing]
+                matchedHistorical[existing] = true
+                if (not purchase.quantity and receipt.quantity) or (not purchase.itemID and receipt.itemID) then
+                    purchase.quantity = purchase.quantity or receipt.quantity
+                    purchase.itemID = purchase.itemID or receipt.itemID
+                    changed = true
+                end
+            elseif linkPurchaseReceipt(candidates, receipt) then
+                changed = true
+            else
+                purchases[#purchases + 1] = receipt
+                matchedHistorical[#purchases] = true
+                changed = true
+            end
+        end
+    end
+    return changed
+end
+
+local function scanMailbox(_, event)
     if not addon.char or not GetInboxNumItems or not GetInboxInvoiceInfo then return end
     local sales = addon.char.sales or {}
     addon.char.sales = sales
     local purchases = addon.char.auctionPurchases or {}
     addon.char.auctionPurchases = purchases
-    local count = GetInboxNumItems() or 0
+    local count, total = GetInboxNumItems()
+    count = count or 0
+    local complete = count == total
     local now = GetServerTime()
-    local matched, matchedPurchases = {}, {}
+    local matched = {}
     local changed
-    local invoices, expiryBounds = {}, {}
+    local invoices, expiryBounds, buyers, nextSnapshot = {}, {}, {}, {}
     for index = 1, count do
         local invoice, name, counterparty, bid, buyout, deposit, cut, _, _, _, quantity = GetInboxInvoiceInfo(index)
+        local _, _, _, _, money, _, daysLeft = GetInboxHeaderInfo(index)
+        -- An incomplete header or unresolved mail with money may hide a seller receipt.
+        if not daysLeft or (money and money > 0 and (not name or not invoice)) then complete = false end
         if name and (invoice == "buyer" or invoice == "seller") then
-            local _, _, _, _, money, _, daysLeft = GetInboxHeaderInfo(index)
             if daysLeft and ((invoice == "seller" and money and money > 0) or (invoice == "buyer" and addon.Positive(bid))) then
-                local expiry = now + daysLeft * 86400
+                counterparty = counterparty or ""
+                local key
+                if invoice == "seller" then
+                    key = table.concat({name, counterparty, bid or 0, buyout or 0,
+                        deposit or 0, cut or 0, money, quantity or 0}, "\031")
+                else
+                    key = table.concat({name, counterparty, bid, buyout or 0}, "\031")
+                end
                 invoices[#invoices + 1] = {index = index, kind = invoice, name = name,
-                    counterparty = counterparty or "", bid = bid, buyout = buyout, deposit = deposit,
-                    cut = cut, quantity = quantity, money = money, expiry = expiry}
-                local bounds = expiryBounds[invoice] or {first = expiry, last = expiry}
-                bounds.first, bounds.last = math.min(bounds.first, expiry), math.max(bounds.last, expiry)
-                expiryBounds[invoice] = bounds
+                    key = key, counterparty = counterparty, bid = bid, deposit = deposit,
+                    quantity = quantity, money = money, daysLeft = daysLeft}
             end
         end
     end
-    local saleLookup = {bounds = expiryBounds.seller, visited = 0}
-    local purchaseLookup = {bounds = expiryBounds.buyer, visited = 0}
     -- Match named receipts first so anonymous receipts cannot claim their saved entries.
     table.sort(invoices, function(a, b)
         local aNamed, bNamed = a.counterparty ~= "", b.counterparty ~= ""
@@ -610,17 +739,35 @@ local function scanMailbox()
         return a.index < b.index
     end)
     for _, receipt in ipairs(invoices) do
-        local index, invoice, name, counterparty = receipt.index, receipt.kind, receipt.name, receipt.counterparty
-        local bid, buyout, deposit, cut, quantity = receipt.bid, receipt.buyout, receipt.deposit, receipt.cut, receipt.quantity
-        local money, expiry = receipt.money, receipt.expiry
+        local expiry = mailboxExpiry(nextSnapshot, receipt, now)
+        receipt.expiry = expiry
+        local bounds = expiryBounds[receipt.kind] or {first = expiry, last = expiry}
+        bounds.first, bounds.last = math.min(bounds.first, expiry), math.max(bounds.last, expiry)
+        expiryBounds[receipt.kind] = bounds
+    end
+    if not complete or event ~= "MAIL_INBOX_UPDATE" then
+        -- Missing rows on a partial listing may reappear with their cached duration.
+        for identity, entries in pairs(mailSnapshot) do
+            for _, entry in ipairs(entries) do
+                if entry.expiry >= now then
+                    local retained = nextSnapshot[identity] or {}
+                    nextSnapshot[identity] = retained
+                    retained[#retained + 1] = entry
+                end
+            end
+        end
+    end
+    mailSnapshot = nextSnapshot
+    local saleLookup = {bounds = expiryBounds.seller, visited = 0, tolerance = saleMailTolerance}
+    for _, receipt in ipairs(invoices) do
+        local index, invoice, name = receipt.index, receipt.kind, receipt.name
+        local quantity, expiry = receipt.quantity, receipt.expiry
         if invoice == "seller" then
-            local net = money - (deposit or 0)
-            local fingerprint = table.concat({name, counterparty, bid or 0, buyout or 0,
-                deposit or 0, cut or 0, money, quantity or 0}, "\031")
-            local existing = findInvoice(sales, saleLookup, matched, fingerprint, expiry)
+            local net = receipt.money - (receipt.deposit or 0)
+            local existing = findInvoice(sales, saleLookup, matched, receipt.key, expiry)
             if not existing then
                 existing = #sales + 1
-                local sale = {name = name, key = fingerprint, expiry = expiry,
+                local sale = {name = name, key = receipt.key, expiry = expiry,
                     quantity = addon.Positive(quantity), net = net, recorded = now}
                 if GetInboxItemLink then sale.itemID = itemID(GetInboxItemLink(index, 1)) end
                 sale.itemID = sale.itemID or resolveItemID(name)
@@ -638,27 +785,28 @@ local function scanMailbox()
             matched[existing] = true
         else
             -- The buyer invoice's bid is the paid total, including for buyouts.
-            local fingerprint = table.concat({name, counterparty, bid, buyout or 0}, "\031")
-            local existing = findInvoice(purchases, purchaseLookup, matchedPurchases, fingerprint, expiry)
-            if not existing then
-                existing = #purchases + 1
-                purchases[existing] = {name = name, key = fingerprint, expiry = expiry, paid = bid, recorded = now}
-                changed = true
-            end
-            local purchase = purchases[existing]
-            if not purchase.quantity then
-                local amount = addon.Positive(quantity)
-                if not amount and GetInboxItem then
-                    amount = addon.Positive(select(4, GetInboxItem(index, 1)))
+            local amount = addon.Positive(quantity)
+            local id = GetInboxItemLink and itemID(GetInboxItemLink(index, 1))
+            if not amount and GetInboxItem then
+                local sum = 0
+                for slot = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
+                    local _, attachedID, _, count = GetInboxItem(index, slot)
+                    id = id or addon.Positive(attachedID)
+                    sum = sum + (addon.Positive(count) or 0)
                 end
-                purchase.quantity = amount
+                amount = addon.Positive(sum)
             end
-            if not purchase.itemID and GetInboxItemLink then
-                purchase.itemID = itemID(GetInboxItemLink(index, 1))
-            end
-            matchedPurchases[existing] = true
+            buyers[#buyers + 1] = {name = name, itemID = id, quantity = amount, paid = receipt.bid,
+                key = receipt.key, expiry = expiry, recorded = now}
         end
     end
+    if complete and event == "MAIL_INBOX_UPDATE" then
+        for index in pairs(visibleSaleMail) do
+            if not matched[index] then sales[index].mailGone = true end
+        end
+        visibleSaleMail = matched
+    end
+    if reconcilePurchaseMail(purchases, buyers, expiryBounds.buyer) then changed = true end
     if changed then refresh() end
 end
 
@@ -706,27 +854,16 @@ local function createTradeDatePicker()
     local toggle = CreateFrame("Button", nil, panel)
     toggle:SetSize(24, 24)
     toggle:SetPoint("TOPRIGHT", -13, -38)
+    toggle:SetNormalTexture("Interface\\Icons\\INV_Misc_PocketWatch_01")
     toggle:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
-    local strokes = {}
-    local function stroke(x, y, width, height)
-        local texture = toggle:CreateTexture(nil, "ARTWORK")
-        texture:SetPoint("TOPLEFT", x, -y)
-        texture:SetSize(width, height)
-        strokes[#strokes + 1] = texture
-    end
-    stroke(5, 6, 14, 1)
-    stroke(5, 17, 14, 1)
-    stroke(5, 7, 1, 10)
-    stroke(18, 7, 1, 10)
-    stroke(6, 10, 12, 1)
-    stroke(8, 4, 1, 4)
-    stroke(15, 4, 1, 4)
+    local icon = toggle:GetNormalTexture()
     local label = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     label:SetPoint("RIGHT", toggle, "LEFT", -3, 0)
     local function updateToggle()
-        for _, texture in ipairs(strokes) do
-            if firstTradeDay then texture:SetColorTexture(1, 0.82, 0.32)
-            else texture:SetColorTexture(0.82, 0.85, 0.89) end
+        if firstTradeDay then
+            icon:SetVertexColor(1, 0.82, 0.32)
+        else
+            icon:SetVertexColor(0.82, 0.85, 0.89)
         end
         label:SetText(firstTradeDay and (tradeDayLabel(firstTradeDay) .. " – " .. tradeDayLabel(lastTradeDay)) or "")
     end
@@ -854,6 +991,8 @@ local function createTradeDatePicker()
         else
             local today = tradeDate(GetServerTime())
             year, month = today.year, today.month
+            draftFirst = dayKey(year, month, today.day)
+            draftLast = draftFirst
         end
         render()
         calendar:Show()

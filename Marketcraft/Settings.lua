@@ -1,7 +1,7 @@
 local _, addon = ...
 local L = addon.L
 local warning = addon.raidWarningDuration
-local prefs, de
+local de
 
 local function tr(english, german)
     return de and german or english
@@ -218,6 +218,19 @@ return {
         option("archiveQuantity", "Archive quantity point color", "Farbe der Archiv-Mengenpunkte", "color"),
         option("quantityPointSize", "Quantity point size (px)", "Größe der Mengenpunkte (px)", "number", 1, 12),
     },
+    {title = "Target Drops", preferences = addon.lootPreferences,
+        note = tr("Requires the Forever Drop Tables Data add-on.", "Benötigt das Addon Forever Drop Tables Data."),
+        option("valuableLoot", "Show valuable target drops in chat", "Wertvolle Beute im Chat anzeigen", "flag"),
+        option("valuableLootRaid", "Show as a raid warning", "Als Raidwarnung anzeigen", "flag"),
+        option("lootAlertSound", "Play alert sound", "Warnton abspielen", "flag"),
+        option("lootHideInInstances", "Hide in dungeons and raids", "In Dungeons und Raids ausblenden", "flag"),
+        option("lootRaidDuration", "Raid warning duration (seconds)", "Dauer der Raidwarnung (Sekunden)", "number", warning.minimum, warning.maximum),
+        option("lootRepeatDelay", "Repeat delay per mob type (seconds)", "Wartezeit pro Gegnertyp (Sekunden)", "number", 0, 99999),
+        section("Minimums", "Mindestwerte"),
+        option("lootMinChance", "Drop chance (%)", "Beutechance (%)", "number", 0, 100),
+        option("lootMinPrice", "AH price per item (gold)", "AH-Stückpreis (Gold)", "number", 0, 99999),
+        {action = addon.TestValuableLoot, label = L.PRICE_ALERT_TEST},
+    },
 
 }
 
@@ -284,7 +297,7 @@ local optionHelp = {
         "Maximaler Abstand zum Händlerverkaufspreis, bei dem die Linie im 7-Tage-Chart erscheint."},
 }
 
-local function makeControl(panel, spec, y)
+local function makeControl(panel, spec, y, prefs)
     local key, kind = spec.key, spec.kind
     text(panel, spec.label, "GameFontHighlight", 19, y - 5, 270)
     local control, sync
@@ -332,6 +345,9 @@ local function makeControl(panel, spec, y)
             if key == "cutPercent" and number and number < 0 and number ~= -1 then
                 sync()
             elseif number and number >= spec.a and number <= spec.b then
+                local scale = key == "lootMinPrice" and 10000 or key == "lootMinChance" and 100
+                    or (key == "lootRepeatDelay" or key == "lootRaidDuration") and 1
+                if scale then number = math.floor(number * scale + 0.5) / scale end
                 save(number)
             else
                 sync()
@@ -442,6 +458,7 @@ end
 local attachSettingsSearch
 
 local function makePage(definition, pages)
+    local prefs = definition.preferences or addon.preferences
     local canvas = CreateFrame("Frame")
     local scroll = CreateFrame("ScrollFrame", nil, canvas, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 0, definition.info and -49 or 0)
@@ -503,7 +520,7 @@ local function makePage(definition, pages)
                 actionButton:SetScript("OnClick", spec.action)
                 y = y - 29
             else
-                controls[#controls + 1] = makeControl(panel, spec, y)
+                controls[#controls + 1] = makeControl(panel, spec, y, prefs)
                 y = y - 29
             end
         end
@@ -547,6 +564,7 @@ attachSettingsSearch = function(canvas, helpScroll, pages)
     status:SetText(tr("No matching settings.", "Keine passenden Einstellungen."))
     local results = {}
     for _, page in ipairs(pages) do
+        local prefs = page.preferences or addon.preferences
         local heading = ""
         for _, spec in ipairs(page) do
             if spec.heading then
@@ -559,7 +577,7 @@ attachSettingsSearch = function(canvas, helpScroll, pages)
                 if spec.action then
                     command(row, spec.label, 144, 19, -18):SetScript("OnClick", spec.action)
                 else
-                    sync = makeControl(row, spec, -18)
+                    sync = makeControl(row, spec, -18, prefs)
                 end
                 local keywords = {page.title, heading, spec.label}
                 if spec.kind == "dropdown" then
@@ -604,7 +622,6 @@ end
 function addon.RegisterSettings()
     if not Settings or not Settings.RegisterCanvasLayoutCategory
         or not Settings.RegisterCanvasLayoutSubcategory then return end
-    prefs = addon.preferences
     de = addon.isGerman
     local pages = settingsPages()
     local overview = makePage(pages[1], pages)

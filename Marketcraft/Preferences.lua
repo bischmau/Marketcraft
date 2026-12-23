@@ -1,6 +1,11 @@
 local _, addon = ...
 addon.raidWarningDuration = {minimum = 4, maximum = 15, default = 6}
 local warning = addon.raidWarningDuration
+local lootDefaults = {
+    valuableLoot = true, valuableLootRaid = false, lootAlertSound = true, lootHideInInstances = true,
+    lootMinChance = 10, lootMinPrice = 1, lootRepeatDelay = 30, lootRaidDuration = warning.default,
+}
+local lootMeta = {__index = lootDefaults}
 local defaults = {
     language = "auto", startTab = "last", openMarketcraftOnAH = false, showSalesTab = true, dateFormat = "auto", timeFormat = "24h",
     showArchive = true, useArchiveForRecommendations = true,
@@ -45,6 +50,18 @@ function addon.LoadPreferences()
     saved.favoriteWait = saved.favoriteWait or saved.historyWait
     saved.historyBuy, saved.historyWait = nil, nil
     addon.preferences = setmetatable(MarketcraftDB.preferences, meta)
+    if type(addon.char.lootAlerts) ~= "table" then
+        local previous = GatherWatchDB
+        local alerts = {}
+        if type(previous) == "table" then
+            for key, default in pairs(lootDefaults) do
+                local value = previous[key == "lootRaidDuration" and "raidWarningDuration" or key]
+                if type(value) == type(default) then alerts[key] = value end
+            end
+        end
+        addon.char.lootAlerts = alerts
+    end
+    addon.lootPreferences = setmetatable(addon.char.lootAlerts, lootMeta)
 end
 
 function addon.DefaultProfitThreshold(level)

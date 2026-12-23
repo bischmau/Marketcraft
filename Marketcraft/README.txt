@@ -1,5 +1,19 @@
-Marketcraft 2.2.210 · Erweiterung für Auctionator
+Marketcraft 2.2.230 · Erweiterung für Auctionator
 World of Warcraft: Forever 1.60.1
+
+TARGET DROPS
+- Benötigt Forever Drop Tables Data. Beim Wechsel auf einen lebenden,
+  angreifbaren Gegner erscheint bei passenden Drops eine Chatmeldung.
+  Sie zeigt alle passenden Gegenstände nach AH-Stückpreis absteigend.
+- Standardwerte pro Charakter: 10 % Mindestchance, 1 Gold Mindestpreis
+  und 30 Sekunden Wartezeit pro Gegnertyp. 0 deaktiviert die jeweilige
+  Schwelle oder Wartezeit. Komma und Punkt sind als Dezimalzeichen möglich.
+- Chat, Ton und das Ausblenden in Dungeons und Raids sind standardmäßig
+  aktiv. Die lokale Raidwarnung ist optional und hat eine eigene Dauer.
+- Marketcraft verwendet gespeicherte AH-Preise der letzten sieben Tage.
+  Der Testbutton zeigt Beispieldaten ohne Ziel, Preisdaten oder Datenaddon.
+- Beim ersten Laden werden vorhandene Beute-Einstellungen pro Charakter
+  aus GatherWatch übernommen, sofern GatherWatch beim Login geladen ist.
 
 INSTALLATION
 - Preisaktualisierung und Scan benötigen Auctionator für WoW: Forever. Fehlt
@@ -37,6 +51,19 @@ Alt+LMB auf einen Gegenstand in den Taschen, in Blizzards AH-Trefferliste
 oder im Reiter „MC“ öffnet den Graphen. Shift+LMB auf das Item-Icon
 im Preisverlauf startet bei geöffnetem AH die Suche nach diesem Gegenstand.
 Das Verlaufsfenster bleibt dabei geöffnet. Auch /mc <Item-ID oder Link> geht.
+Wenn bei gedrückter Alt-Taste in den Taschen der Tooltip verschwindet und
+Alt+LMB keinen Preisverlauf öffnet, kann die Verschiebefläche von BankTabs
+den Klick abfangen. Öffne /banktabs und setze die Option
+„Hold this key to drag a window from anywhere“ auf „Off“ oder wähle eine
+andere Taste. Die Taschen lassen sich weiterhin an der Titelleiste
+verschieben. Erkennt Marketcraft den Konflikt, erscheint einmal pro Sitzung
+ein Hinweis.
+
+Das Fernrohrsymbol neben der Preisalarm-Glocke öffnet den Gegenstandsvergleich.
+Wähle den zweiten Gegenstand per Alt-Linksklick oder gib seine Item-ID bzw.
+seinen Link ein. Die Tabelle zeigt beide Stückpreise und den Median für den
+gewählten Diagrammzeitraum. Ein normaler Verlaufsaufruf oder /mc <Item-ID>
+schließt den Vergleich und öffnet den gewählten Gegenstand.
 Unter 1 Gold wird auf ganze Kupfer gerundet, ab 1 Gold auf ganze Silber.
 Die 7-Tage-Kerzen zeigen den ersten und letzten gewichteten Scanwert eines Tags
 sowie das Tief und Hoch der beobachteten Sofortkaufpreise. Die 14-Tage-Linie
@@ -113,8 +140,9 @@ den letzten gespeicherten Preis desselben Auktionshauses als Schätzung.
 
 „Favoriten“ übernimmt Blizzard-AH-Favoriten aus den verfügbaren Markt- und
 Suchdaten. Öffne bei fehlenden Favoriten einmal Blizzards Favoritensuche.
-Die Favoriten nutzen dieselbe Empfehlung wie der Preisverlauf. Der Referenzwert
-ist der Median aus bis zu 14 verfügbaren Tagestiefs vor dem Preistag.
+Die Favoriten nutzen dieselbe Empfehlung wie der Preisverlauf. Standardmäßig
+zählen bis zu 14 verfügbare Tagestiefs aus dem 20-Kalendertage-Fenster. Der
+Preistag bleibt außen vor. Der kurze Modus nutzt die sieben Tage vor dem Preistag.
 Das AddOn führt keinen Kauf aus.
 
 Die Preise stammen aus dem jüngsten abgeschlossenen Auctionator-Vollscan.
@@ -141,11 +169,17 @@ The AddOn uses German in a German client and English in other clients.
 
 
 HÄNDLER-TRACKING
-Das Kalendersymbol in „Verkäufe“ und „Käufe“ öffnet den gemeinsamen
-Zeitraumfilter. Wähle Start- und Endtag und klicke auf „Übernehmen“.
+Marketcraft erfasst bestätigte Auktionshauskäufe direkt, wenn der Client die
+Kaufdaten liefert. Beim Öffnen des Briefkastens gleicht es Kaufbelege ab
+und erfasst Verkäufe sowie Käufe, die bisher nur als Postbeleg vorliegen.
+
+Die Taschenuhr in „Verkäufe“ und „Käufe“ öffnet den gemeinsamen
+Zeitraumfilter. Ohne aktiven Zeitraum ist der heutige Tag vorausgewählt.
+Übernimm ihn oder wähle einen Start- und Endtag und klicke auf „Übernehmen“.
 Mit einem ausgewählten Tag lässt sich ein einzelner Tag anzeigen.
 „Alle Zeiträume“ setzt den Filter zurück und zeigt auch undatierte Buchungen.
-Die Fußzeile zeigt die Gesamtsumme über alle Zeiträume.
+Die Fußzeile zeigt die Summen für den gewählten Zeitraum. Bei älteren
+Händlerbuchungen fließen nur Vorgänge mit gespeichertem Datum ein.
 
 Unter MC – Handel stehen die Checkboxen neben der Suche. „Verkäufe“ zeigt
 Herstellkosten und Händlerverkäufe, „Käufe“ Händlereinkäufe und Reparaturkosten.
@@ -162,6 +196,8 @@ und ältere Käufe mit fehlenden Einzeldaten lassen sich nicht abgleichen.
 Der Goldfluss entspricht den Einnahmen abzüglich der Ausgaben. ≈ kennzeichnet
 Summen mit berücksichtigten Herstellkostenschätzungen. Der Tooltip zeigt je
 Händlerkategorie die letzten zehn Vorgänge und die Gesamtsumme.
+Fehlende Herstellkostenschätzungen können nachgeholt werden, sobald Gegenstand
+und Materialpreise bekannt sind. Der Tooltip zeigt das Datum der Schätzung.
 Der Herstellungsgewinn summiert die AH-Nettoerlöse abzüglich der geschätzten
 oder manuell erfassten Herstellkosten. Es zählen nur Verkäufe mit
 berücksichtigten Herstellkosten. Auch weiterverkaufte Artikel können einfließen.
@@ -199,12 +235,6 @@ Kautionsreserve ausgewählt, ist der Gewinn nur verfügbar, wenn der Client den
 Kautionsbetrag für das Produkt berechnen kann. Die Standardeinstellung rechnet
 ohne Kaution. Die Anzeige des Archivs und seine Nutzung für Kaufempfehlungen lassen sich getrennt einstellen.
 Ein leerer manueller Mindestgewinn nutzt die automatische Level-Schwelle.
-
-Datenquellen für die Gegenstandsverwendungen
-- Rezept- und Zauberreagenzien aus dem EverlookDB-Export des WoW-Forever-Clients
-  (Build 1.60.1.71139): https://everlookdb.com/data.html
-- Abgaben beim Dunkelmond-Jahrmarkt, WoW Forever:
-  https://azeroth.wiki/forever/currencies/darkmoon-tickets
 
 Datenquellen für die Gegenstandsverwendungen
 - Rezept- und Zauberreagenzien aus dem EverlookDB-Export des WoW-Forever-Clients

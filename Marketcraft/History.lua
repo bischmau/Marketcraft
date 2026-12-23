@@ -115,6 +115,7 @@ recommendationHover:Hide()
 local recommendation
 local item, days = nil, 7
 local historyRefreshTimer
+local comparePanel
 
 function addon.UpdateHistoryRefreshTimer()
     if addon.auctionOpen and frame:IsVisible() then
@@ -194,9 +195,11 @@ medianFooter:Hide()
 local medianFooterText = medianFooter:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 medianFooterText:SetPoint("LEFT")
 medianFooterText:SetWordWrap(false)
-local legend = label("GameFontHighlight", 252, -70, historyWidth - 328)
-legend:SetWordWrap(false)
 local iconButtonSize = 23
+local compareButtonGap = 6
+local legend = label("GameFontHighlight", 252, -70,
+    plotLeft + plotWidth - 252 - 3 * iconButtonSize - compareButtonGap - 6)
+legend:SetWordWrap(false)
 local priceBottom, priceHeight = 122, 167
 local rangeButtonLeft = 15
 local priceLabelLeft = rangeButtonLeft + 5
@@ -705,6 +708,7 @@ function addon.RefreshHistory()
     local graphHistory = addon.VisibleHistory(item, days == 7 and days or 30, false, decoded)
     local points = days == 7 and graphHistory or addon.HistoryWindow(graphHistory, days)
     local included = addon.PriceAnalysisHistory(item, points)
+    if comparePanel:IsShown() then comparePanel:Refresh(included) end
     local excluded = addon.ExcludedPriceDays(item)
     local latest = points[#points]
     local _, available = addon.ScanQuote(item)
@@ -1069,6 +1073,7 @@ alertButton:SetScript("OnClick", function(self, mouseButton)
         end
         return
     end
+    comparePanel:Hide()
     alertDialog:Open(item)
 end)
 alertButton:SetScript("OnEnter", function(self)
@@ -1091,7 +1096,19 @@ alertButton:SetScript("OnHide", hideAlertTooltip)
 
 local alertNotice = CreateFrame("Button", "MarketcraftPriceAlertNotice", frame)
 alertNotice:SetSize(22, 23)
-alertNotice:SetPoint("RIGHT", alertButton, "LEFT", -3, 0)
+local compareButton = CreateFrame("Button", nil, frame)
+compareButton:SetSize(iconButtonSize, iconButtonSize)
+compareButton:SetPoint("RIGHT", alertButton, "LEFT", -compareButtonGap, 0)
+compareButton:SetNormalTexture("Interface\\Icons\\INV_Misc_Spyglass_01")
+compareButton:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+compareButton:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+    GameTooltip:AddLine(L.HISTORY_COMPARE_TITLE)
+    GameTooltip:Show()
+end)
+compareButton:SetScript("OnLeave", hideAlertTooltip)
+compareButton:SetScript("OnHide", hideAlertTooltip)
+alertNotice:SetPoint("RIGHT", compareButton, "LEFT", -3, 0)
 local noticeMark = alertNotice:CreateTexture(nil, "ARTWORK")
 noticeMark:SetTexture("Interface\\GossipFrame\\AvailableQuestIcon")
 noticeMark:SetSize(20, 20)
@@ -1308,15 +1325,139 @@ function alertDialog:Open(id)
     self:Show()
 end
 
+do
+    comparePanel = CreateFrame("Frame", nil, frame, "BackdropTemplate")
+    comparePanel:SetSize(426, 162)
+    comparePanel:SetPoint("TOPRIGHT", compareButton, "BOTTOMRIGHT", 0, -4)
+    comparePanel:SetFrameLevel(frame:GetFrameLevel() + 20)
+    comparePanel:SetBackdrop(alertDialog:GetBackdrop())
+    comparePanel:SetBackdropColor(0.055, 0.075, 0.10, 1)
+    comparePanel:SetBackdropBorderColor(0.35, 0.48, 0.55)
+    comparePanel:EnableMouse(true)
+    comparePanel:Hide()
+
+    local function compareLabel(font, x, y, width)
+        local text = comparePanel:CreateFontString(nil, "OVERLAY", font)
+        text:SetPoint("TOPLEFT", x, y)
+        text:SetWidth(width)
+        text:SetJustifyH("LEFT")
+        text:SetWordWrap(false)
+        return text
+    end
+
+    local heading = compareLabel("GameFontNormal", 13, -12, 370)
+    local hint = compareLabel("GameFontHighlightSmall", 13, -32, 400)
+    local closePanel = CreateFrame("Button", nil, comparePanel, "UIPanelCloseButton")
+    closePanel:SetSize(24, 24)
+    closePanel:SetPoint("TOPRIGHT", -3, -3)
+    local input = CreateFrame("EditBox", nil, comparePanel, "InputBoxTemplate")
+    input:SetSize(300, 20)
+    input:SetPoint("TOPLEFT", 19, -48)
+    input:SetAutoFocus(false)
+    local apply = CreateFrame("Button", nil, comparePanel, "UIPanelButtonTemplate")
+    apply:SetSize(84, 22)
+    apply:SetPoint("LEFT", input, "RIGHT", 9, 0)
+    local unitHeading = compareLabel("GameFontNormalSmall", 203, -78, 99)
+    local medianHeading = compareLabel("GameFontNormalSmall", 306, -78, 110)
+    local rows = {}
+    for index = 1, 2 do
+        local y = -98 - (index - 1) * 21
+        local icon = comparePanel:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(16, 16)
+        icon:SetPoint("TOPLEFT", 13, y + 2)
+        rows[index] = {
+            icon = icon,
+            name = compareLabel("GameFontHighlight", 35, y, 162),
+            price = compareLabel("GameFontHighlight", 203, y, 99),
+            median = compareLabel("GameFontHighlight", 306, y, 110),
+        }
+    end
+    local status = compareLabel("GameFontHighlightSmall", 13, -142, 400)
+    local compareItem
+
+    local function refreshRow(row, id, points)
+        row.icon:SetShown(id ~= nil)
+        row.icon:SetTexture(id and addon.ItemIcon(id))
+        row.name:SetText(id and addon.ShortItemName(id) or "—")
+        local price = id and addon.LatestPrice(id)
+        local median = points and addon.HistoryWindowMedian(points)
+        row.price:SetText(price and addon.WholeMoney(price) or "—")
+        row.median:SetText(median and addon.WholeMoney(median) or "—")
+    end
+
+    function comparePanel:Refresh(primaryPoints)
+        if not primaryPoints then
+            primaryPoints = addon.PriceAnalysisHistory(item, addon.VisibleHistory(item, days))
+        end
+        local comparisonPoints = compareItem
+            and addon.PriceAnalysisHistory(compareItem, addon.VisibleHistory(compareItem, days))
+        medianHeading:SetText(L.HISTORY_COMPARE_MEDIAN:format(days))
+        refreshRow(rows[1], item, primaryPoints)
+        refreshRow(rows[2], compareItem, comparisonPoints)
+    end
+
+    function comparePanel:Select(id)
+        if id == item then
+            status:SetText(L.HISTORY_COMPARE_SAME)
+            return
+        end
+        compareItem = id
+        input:SetText("")
+        input:ClearFocus()
+        status:SetText("")
+        if not C_Item.GetItemNameByID(id) then C_Item.RequestLoadItemDataByID(id) end
+        self:Refresh()
+    end
+
+    local function applyInput()
+        local value = strtrim(input:GetText())
+        local id = tonumber(value:match("^%d+$") or value:match("item:(%d+)"))
+        if not addon.Positive(id) or id > 2147483647
+            or (C_Item.GetItemInfoInstant and not C_Item.GetItemInfoInstant(id)) then
+            status:SetText(L.HISTORY_COMPARE_INVALID)
+            return
+        end
+        comparePanel:Select(id)
+    end
+
+    apply:SetScript("OnClick", applyInput)
+    input:SetScript("OnEnterPressed", applyInput)
+    input:SetScript("OnEscapePressed", function() comparePanel:Hide() end)
+    comparePanel:SetScript("OnEvent", function(self, _, id, success)
+        if success and (id == item or id == compareItem) then self:Refresh() end
+    end)
+    comparePanel:SetScript("OnHide", function(self)
+        self:UnregisterEvent("GET_ITEM_INFO_RECEIVED")
+        input:ClearFocus()
+        input:SetText("")
+        status:SetText("")
+        compareItem = nil
+    end)
+    compareButton:SetScript("OnClick", function()
+        if comparePanel:IsShown() then comparePanel:Hide(); return end
+        alertDialog:Hide()
+        heading:SetText(L.HISTORY_COMPARE_TITLE)
+        hint:SetText(L.HISTORY_COMPARE_HINT)
+        apply:SetText(L.HISTORY_COMPARE_APPLY)
+        unitHeading:SetText(L.UNIT_SALE_PRICE)
+        comparePanel:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+        comparePanel:Refresh()
+        comparePanel:Show()
+    end)
+    frame:HookScript("OnHide", function() comparePanel:Hide() end)
+end
+
 function addon.UpdateHistoryLabels()
     candlesButton:SetText(L.CANDLE_BUTTON)
     lineButton:SetText(L.LINE_BUTTON)
     alertDialog:Hide()
+    comparePanel:Hide()
     addon.UpdatePriceAlertNotice(item)
 end
 
 function addon.OpenHistory(id)
     if not addon.db or not addon.Positive(id) then return end
+    comparePanel:Hide()
     item, days = id, 7
     alertDialog:Hide()
     if not C_Item.GetItemNameByID(id) then C_Item.RequestLoadItemDataByID(id) end
@@ -1336,7 +1477,11 @@ function addon.HasPriceHistory(id)
     return false
 end
 
-function addon.OpenPricedHistory(id)
-    if addon.HasPriceHistory(id) then addon.OpenHistory(id) end
+function addon.OpenPricedHistory(id, compareOnAltClick)
+    if compareOnAltClick and comparePanel:IsShown() then
+        if addon.Positive(id) then comparePanel:Select(id) end
+    elseif addon.HasPriceHistory(id) then
+        addon.OpenHistory(id)
+    end
 end
 

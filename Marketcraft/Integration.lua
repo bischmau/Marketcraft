@@ -143,6 +143,28 @@ local function isAlt()
     return IsAltKeyDown() and not IsShiftKeyDown() and not IsControlKeyDown()
 end
 
+local bankTabsDragWarned
+local function warnBankTabsDrag(mouse)
+    if bankTabsDragWarned or mouse ~= "LeftButton" or not isAlt() or InCombatLockdown()
+        or not GetMouseFoci or not C_AddOns or not C_AddOns.IsAddOnLoaded
+        or not C_AddOns.IsAddOnLoaded("BankTabs") then return end
+
+    -- The BankTabs title-bar grip also has a tint, but has its own art texture.
+    local focus = (GetMouseFoci() or {})[1]
+    if not focus or not focus.csOurs or not focus.tint or focus.art then return end
+    local parent = focus:GetParent()
+    local name = parent and parent:GetName()
+    if not name or (name ~= "ContainerFrameCombinedBags" and not name:match("^ContainerFrame%d+$")) then return end
+
+    StaticPopupDialogs.MARKETCRAFT_BANKTABS_DRAG = {
+        text = "%s",
+        button1 = OKAY,
+        timeout = 0,
+        hideOnEscape = true,
+    }
+    bankTabsDragWarned = StaticPopup_Show("MARKETCRAFT_BANKTABS_DRAG", L.BANKTABS_DRAG_WARNING) ~= nil
+end
+
 local bankHistoryCells = setmetatable({}, {__mode = "k"})
 
 function addon.WatchBankHistoryCell(cell)
@@ -154,7 +176,7 @@ function addon.WatchBankHistoryCell(cell)
         if mouse ~= "LeftButton" or not isAlt() then return end
         local item = self.csItem
         local id = type(item) == "table" and addon.Positive(item.id)
-        if id then addon.OpenPricedHistory(id) end
+        if id then addon.OpenPricedHistory(id, true) end
     end)
 end
 
@@ -196,7 +218,7 @@ local function openProfessionHistory(mouse)
     local data = GameTooltip.GetPrimaryTooltipData and GameTooltip:GetPrimaryTooltipData()
     if not id and data and data.type == Enum.TooltipDataType.Item then id = addon.Positive(data.id) end
     id = hoveredRecipeReagent or id
-    if id then addon.OpenPricedHistory(id) end
+    if id then addon.OpenPricedHistory(id, true) end
 end
 
 function addon.RequestScan(kind)
@@ -310,7 +332,7 @@ end
 
 local function itemClick(id, mouse)
     if not isAlt() then return end
-    if mouse == "LeftButton" then addon.OpenPricedHistory(id)
+    if mouse == "LeftButton" then addon.OpenPricedHistory(id, true)
     elseif mouse == "RightButton" then addon.QueueTradeSearch(id) end
 end
 
@@ -699,6 +721,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         addon.ApplyLocale()
         addon.UpdateHistoryLabels()
         addon.RegisterSettings()
+        addon.RegisterValuableLoot()
         addon.PrunePriceHistory()
         addon.RecoverScanBaseline()
         installRecipeReagentTooltip()
@@ -709,7 +732,9 @@ frame:SetScript("OnEvent", function(_, event, ...)
             hooksecurefunc("HandleModifiedItemClick", function(link)
                 if not isAlt() or (issecretvalue and issecretvalue(link)) or type(link) ~= "string" then return end
                 local mouse = GetMouseButtonClicked and GetMouseButtonClicked()
-                if not mouse or mouse == "LeftButton" then addon.OpenPricedHistory(tonumber(link:match("item:(%d+)"))) end
+                if not mouse or mouse == "LeftButton" then
+                    addon.OpenPricedHistory(tonumber(link:match("item:(%d+)")), true)
+                end
             end)
         end
         if type(ContainerFrameItemButton_OnModifiedClick) == "function" then
@@ -771,6 +796,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
     elseif event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
         captureSearch(event, ...)
     elseif event == "GLOBAL_MOUSE_DOWN" then
+        warnBankTabsDrag(...)
         openProfessionHistory(...)
     elseif event == "MODIFIER_STATE_CHANGED" then
         if isAlt() and GetMouseFoci then
