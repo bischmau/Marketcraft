@@ -580,6 +580,7 @@ function addon.ImportScan(rows, house, browse)
             checkScanAlerts(snapshot, house, at)
             addon.DiscoverFavorites()
             addon.Refresh()
+            if house == addon.playerHouse and addon.RefreshTargetDropRanking then addon.RefreshTargetDropRanking() end
         end
     end
     enqueueScan(market, step)
@@ -637,6 +638,7 @@ function addon.RecordSearchQuote(id, price, quantity, tiers, cheapest)
     if not tiers and previous and previous.tiers and at - previous.at < LIVE_QUOTE_AGE then return end
     local quote = {price = price, quantity = quantity, tiers = tiers, at = at}
     quotes[id] = quote
+    if addon.lastHouse == addon.playerHouse and addon.RefreshTargetDropRanking then addon.RefreshTargetDropRanking() end
     lastSearchQuoteOrder = lastSearchQuoteOrder + 1
     searchQuoteOrder[quote] = lastSearchQuoteOrder
     checkPriceAlert(addon.char, id, price, addon.lastHouse or addon.playerHouse or "Neutral", at, true)
@@ -1097,7 +1099,7 @@ function addon.RecipeQuote(recipe, recipeID, form)
     local deposit = recipeDeposit(output, yield)
     local net = cost and proceeds and (prefs.depositDuration == 0 or deposit ~= nil)
         and proceeds - cost - (deposit or 0) or nil
-    return {output = output, cost = cost, price = price, available = available, net = net, cut = cut,
+    return {output = output, cost = cost, price = price, available = available, gross = gross, net = net, cut = cut,
         deposit = deposit, yield = yield, estimated = estimated,
         priceEstimated = priceEstimated, limited = limited, materials = materials}
 end

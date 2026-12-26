@@ -1,17 +1,38 @@
-Marketcraft 2.2.230 · Erweiterung für Auctionator
+Marketcraft 2.2.253 · Erweiterung für Auctionator
 World of Warcraft: Forever 1.60.1
 
 TARGET DROPS
 - Benötigt Forever Drop Tables Data. Beim Wechsel auf einen lebenden,
   angreifbaren Gegner erscheint bei passenden Drops eine Chatmeldung.
-  Sie zeigt alle passenden Gegenstände nach AH-Stückpreis absteigend.
+  Sie zeigt bis zu drei passende Gegenstände nach AH-Stückpreis absteigend.
+- Pro Gegnertyp müssen in Forever Drop Tables Data mindestens zehn
+  gelootete Leichen erfasst sein. Der Gegenstand muss dabei auf mindestens
+  zwei Leichen dieses Gegnertyps gefunden worden sein.
 - Standardwerte pro Charakter: 10 % Mindestchance, 1 Gold Mindestpreis
-  und 30 Sekunden Wartezeit pro Gegnertyp. 0 deaktiviert die jeweilige
+  und 15 Minuten Wartezeit pro Gegnertyp. 0 deaktiviert die jeweilige
   Schwelle oder Wartezeit. Komma und Punkt sind als Dezimalzeichen möglich.
 - Chat, Ton und das Ausblenden in Dungeons und Raids sind standardmäßig
   aktiv. Die lokale Raidwarnung ist optional und hat eine eigene Dauer.
-- Marketcraft verwendet gespeicherte AH-Preise der letzten sieben Tage.
+- Die Ignorierliste unter Target Drops blendet Gegner aus Zielmeldungen
+  und der Beute-Rangliste aus. Vollständige Gegnernamen aus der Rangliste
+  oder NPC-IDs mit Komma trennen. NPC-IDs stehen im Gegner-Tooltip.
+  Die Liste ist pro Charakter gespeichert und standardmäßig leer.
+- Marketcraft bevorzugt AH-Preise der letzten sieben Tage. Fehlen sie, nutzt
+  es den letzten verfügbaren AH-Preis und markiert ihn im Chat mit
+  „(alter Preis)“.
+- Das maximale Preisalter lässt sich pro Charakter einstellen. 0 bedeutet
+  unbegrenzt (Standard). Bei 7 werden nur Preise jünger als sieben Tage genutzt.
   Der Testbutton zeigt Beispieldaten ohne Ziel, Preisdaten oder Datenaddon.
+- /mc drops öffnet die Rangliste mit allen Gegnern, die den Preis- und
+  Beutefiltern entsprechen. Sie zeigt die häufigste erfasste Zone, den
+  teuersten passenden Drop, seine Dropchance, den AH-Stückpreis und Gold
+  pro Kill. Klick auf eine Spaltenüberschrift sortiert die Liste.
+  Standardmäßig steht der höchste Wert pro Kill oben und „Nur Freiland“
+  ist aktiv. Ein Klick auf den Top-Drop öffnet den Preisverlauf. Der
+  Gegner-Tooltip zeigt Stufe, Zone, NPC-ID, die Loot-Stichprobe und, mit
+  verfügbaren QuestieDB-Rangdaten, den Rang.
+  Neue Preise für das eigene Fraktions-AH und geänderte Filter aktualisieren
+  die Tabelle. Der Instanzfilter gilt für Meldungen beim Zielwechsel.
 - Beim ersten Laden werden vorhandene Beute-Einstellungen pro Charakter
   aus GatherWatch übernommen, sofern GatherWatch beim Login geladen ist.
 
@@ -62,7 +83,8 @@ ein Hinweis.
 Das Fernrohrsymbol neben der Preisalarm-Glocke öffnet den Gegenstandsvergleich.
 Wähle den zweiten Gegenstand per Alt-Linksklick oder gib seine Item-ID bzw.
 seinen Link ein. Die Tabelle zeigt beide Stückpreise und den Median für den
-gewählten Diagrammzeitraum. Ein normaler Verlaufsaufruf oder /mc <Item-ID>
+gewählten Diagrammzeitraum. Darunter steht je Spalte die Differenz aus dem
+oberen minus dem unteren Wert. Ein normaler Verlaufsaufruf oder /mc <Item-ID>
 schließt den Vergleich und öffnet den gewählten Gegenstand.
 Unter 1 Gold wird auf ganze Kupfer gerundet, ab 1 Gold auf ganze Silber.
 Die 7-Tage-Kerzen zeigen den ersten und letzten gewichteten Scanwert eines Tags
@@ -105,6 +127,12 @@ Stunden vergleichbarer Beobachtungszeit aus den letzten sieben Kalendertagen.
 Bei einem neu unterbotenen Tiefstpreis wird das Intervall übersprungen.
 Rücknahmen und abgelaufene Auktionen können die Schätzung erhöhen. Bei
 zu wenig Beobachtungszeit steht im Tooltip „Absatz unbekannt“.
+Fehlende Tage zwischen vorhandenen Werten werden in der SMA- und Mengenlinie
+gerade überbrückt. Geschätzte Abschnitte verwenden standardmäßig die Farbe
+#4C5A63 in derselben Linienstärke. Beide Schätzfarben sind
+unter Diagrammstil separat einstellbar. Die Mengenlinie bleibt am Wechsel zwischen Archiv- und
+Live-Daten getrennt.
+
 Der Tooltip über der Mengenlinie zeigt Wochentag und Datum, Stückzahl mit
 verfügbarer Scan-Uhrzeit sowie die prozentuale Änderung zum Vortag.
 Beim Überfahren eines Tages im Preisdiagramm siehst du den ersten und letzten Scanwert,

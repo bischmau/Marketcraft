@@ -790,7 +790,6 @@ function addon.RefreshHistory()
         cell.line:Hide()
         cell.lineEdge:Hide()
         cell.quantityLine:Hide()
-        graphColor(cell.quantityLine, "quantityLine", 0.58)
     end
     quantityText:SetText("")
     quantityMax:SetText("")
@@ -968,7 +967,8 @@ function addon.RefreshHistory()
             if point.archived then graphColor(cell.quantityDot, "archiveQuantity", 0.7)
             else graphColor(cell.quantityDot, "quantityPoint", 0.7) end
             place(cell.quantityDot, (width - quantitySize) / 2, height + 1.5 - quantitySize / 2, quantitySize, quantitySize)
-            if hasPreviousDay then
+            if lastQuantityDay and lastQuantityArchived == point.archived then
+                graphColor(cell.quantityLine, hasPreviousDay and "quantityLine" or "estimatedQuantityLine", 0.58)
                 cell.quantityLine:SetThickness(prefs.quantityLineWidth)
                 cell.quantityLine:SetStartPoint("BOTTOMLEFT", frame, lastQuantityX, lastQuantityY)
                 cell.quantityLine:SetEndPoint("BOTTOMLEFT", frame, mid, plotY + 1.5)
@@ -983,11 +983,12 @@ function addon.RefreshHistory()
             placePriceMark(cell.body, (width - priceSize) / 2, y(point.low) - priceSize / 2, priceSize, priceSize)
             if cell.rollingSMA then
                 local mid, plotY = x + width * 0.5, priceBottom + y(cell.rollingSMA)
-                if lastPriceDay == point.day - 1 then
+                if lastPriceDay then
+                    local color = lastPriceDay == point.day - 1 and "averagePoint" or "estimatedSMALine"
                     cell.line:SetThickness(prefs.medianLineWidth)
                     cell.lineEdge:SetThickness(prefs.medianLineWidth + 0.7)
-                    graphColor(cell.lineEdge, "averagePoint", 0.16)
-                    graphColor(cell.line, "averagePoint", 0.58)
+                    graphColor(cell.lineEdge, color, 0.16)
+                    graphColor(cell.line, color, 0.58)
                     for _, line in ipairs({cell.lineEdge, cell.line}) do
                         line:SetStartPoint("BOTTOMLEFT", frame, lastX, lastY)
                         line:SetEndPoint("BOTTOMLEFT", frame, mid, plotY)
@@ -1053,8 +1054,7 @@ alertButton:SetPoint("TOPRIGHT", frame, "TOPLEFT", plotLeft + plotWidth, -65)
 alertButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 local bell = alertButton:CreateTexture(nil, "ARTWORK")
 bell:SetTexture(addon.priceAlertBellTexture)
-bell:SetPoint("TOPLEFT", 1, -1)
-bell:SetPoint("BOTTOMRIGHT", -1, 1)
+bell:SetAllPoints()
 local bellGlow = alertButton:CreateTexture(nil, "OVERLAY")
 bellGlow:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
 bellGlow:SetPoint("CENTER")
@@ -1327,7 +1327,7 @@ end
 
 do
     comparePanel = CreateFrame("Frame", nil, frame, "BackdropTemplate")
-    comparePanel:SetSize(426, 162)
+    comparePanel:SetSize(426, 183)
     comparePanel:SetPoint("TOPRIGHT", compareButton, "BOTTOMRIGHT", 0, -4)
     comparePanel:SetFrameLevel(frame:GetFrameLevel() + 20)
     comparePanel:SetBackdrop(alertDialog:GetBackdrop())
@@ -1372,7 +1372,10 @@ do
             median = compareLabel("GameFontHighlight", 306, y, 110),
         }
     end
-    local status = compareLabel("GameFontHighlightSmall", 13, -142, 400)
+    local differenceLabel = compareLabel("GameFontNormalSmall", 35, -140, 162)
+    local priceDifference = compareLabel("GameFontHighlight", 203, -140, 99)
+    local medianDifference = compareLabel("GameFontHighlight", 306, -140, 110)
+    local status = compareLabel("GameFontHighlightSmall", 13, -163, 400)
     local compareItem
 
     local function refreshRow(row, id, points)
@@ -1383,6 +1386,15 @@ do
         local median = points and addon.HistoryWindowMedian(points)
         row.price:SetText(price and addon.WholeMoney(price) or "—")
         row.median:SetText(median and addon.WholeMoney(median) or "—")
+        return price, median
+    end
+
+    local function formatDifference(first, second)
+        if not first or not second then return "—" end
+        local difference = first - second
+        local money = addon.WholeMoney(difference)
+        if money == "" then return "0" end
+        return difference > 0 and "+" .. money or money
     end
 
     function comparePanel:Refresh(primaryPoints)
@@ -1392,8 +1404,10 @@ do
         local comparisonPoints = compareItem
             and addon.PriceAnalysisHistory(compareItem, addon.VisibleHistory(compareItem, days))
         medianHeading:SetText(L.HISTORY_COMPARE_MEDIAN:format(days))
-        refreshRow(rows[1], item, primaryPoints)
-        refreshRow(rows[2], compareItem, comparisonPoints)
+        local firstPrice, firstMedian = refreshRow(rows[1], item, primaryPoints)
+        local secondPrice, secondMedian = refreshRow(rows[2], compareItem, comparisonPoints)
+        priceDifference:SetText(formatDifference(firstPrice, secondPrice))
+        medianDifference:SetText(formatDifference(firstMedian, secondMedian))
     end
 
     function comparePanel:Select(id)
@@ -1440,6 +1454,7 @@ do
         hint:SetText(L.HISTORY_COMPARE_HINT)
         apply:SetText(L.HISTORY_COMPARE_APPLY)
         unitHeading:SetText(L.UNIT_SALE_PRICE)
+        differenceLabel:SetText(L.HISTORY_COMPARE_DIFFERENCE)
         comparePanel:RegisterEvent("GET_ITEM_INFO_RECEIVED")
         comparePanel:Refresh()
         comparePanel:Show()

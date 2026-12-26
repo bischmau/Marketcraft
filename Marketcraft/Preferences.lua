@@ -3,7 +3,8 @@ addon.raidWarningDuration = {minimum = 4, maximum = 15, default = 6}
 local warning = addon.raidWarningDuration
 local lootDefaults = {
     valuableLoot = true, valuableLootRaid = false, lootAlertSound = true, lootHideInInstances = true,
-    lootMinChance = 10, lootMinPrice = 1, lootRepeatDelay = 30, lootRaidDuration = warning.default,
+    lootMinChance = 10, lootMinPrice = 1, lootRepeatDelay = 900, lootRaidDuration = warning.default,
+    lootMaxPriceAge = 0, lootRankingOpenWorld = true, lootIgnoredMobs = "",
 }
 local lootMeta = {__index = lootDefaults}
 local defaults = {
@@ -30,6 +31,7 @@ local defaults = {
     wickMinimum = {0.87, 0.67, 0.47}, wickDetailed = {0.79, 0.85, 0.90},
     wickClipped = {0.94, 0.79, 0.52},
     averagePoint = {0.54, 0.63, 0.70}, quantityLine = {0.54, 0.63, 0.70},
+    estimatedSMALine = {76 / 255, 90 / 255, 99 / 255}, estimatedQuantityLine = {76 / 255, 90 / 255, 99 / 255},
     smaPeriod = 7, medianLineWidth = 1, vendorLineWidth = 1, quantityLineWidth = 1,
     pricePointSize = 4, quantityPointSize = 4,
     vendorLine = {0.48, 0.74, 0.69},

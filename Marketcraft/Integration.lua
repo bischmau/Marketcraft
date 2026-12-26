@@ -983,6 +983,10 @@ SlashCmdList.MARKETCRAFT = function(message)
         showScanStatus()
         return
     end
+    if command == "drops" then
+        addon.OpenTargetDropRanking()
+        return
+    end
     if command == "del alerts" or command == "ack alerts" or command == "ack finds" then
         confirmAlertAction(command ~= "del alerts")
         return

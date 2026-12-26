@@ -195,12 +195,19 @@ end
 local profitDivider
 local quoteKeys = {"MATERIAL_COST", "CUT", "UNIT_SALE_PRICE", "RECIPE_PROFIT"}
 
+local function recipePriceLabel(yield)
+    if yield and yield > 1 then
+        return L.UNIT_SALE_PRICE .. " × " .. addon.FormatQuantity(yield)
+    end
+    return L.UNIT_SALE_PRICE
+end
+
 local function recipeAmounts(quote)
     local money = addon.Money
     return {
         quote.cost == 0 and "0" or money(quote.cost and -quote.cost),
         money(quote.cut and -quote.cut),
-        money(quote.price), money(quote.net),
+        money(quote.gross), money(quote.net),
     }
 end
 
@@ -337,6 +344,7 @@ local function refreshProfessionSummary()
         professionSummary.labels[i]:SetShown(not materialOnly)
         professionSummary.amounts[i]:SetShown(not materialOnly)
     end
+    professionSummary.labels[3]:SetText(recipePriceLabel(quote.yield or recipe.yield))
     for i, amount in ipairs(recipeAmounts(quote)) do
         professionSummary.amounts[i]:SetText(amount)
     end
@@ -433,8 +441,10 @@ local function details(button)
     GameTooltip:AddLine(" ")
     if row.recipe then
         local quote = row.quote
+        local saleLabel = recipePriceLabel(quote.yield or row.recipe.yield)
         for i, amount in ipairs(recipeAmounts(quote)) do
-            addon.TooltipValue(GameTooltip, L[quoteKeys[i]], amount)
+            local key = quoteKeys[i]
+            addon.TooltipValue(GameTooltip, key == "UNIT_SALE_PRICE" and saleLabel or L[key], amount)
         end
         local profitIndex = GameTooltip.NumLines and GameTooltip:NumLines()
         local line = profitIndex and _G["GameTooltipTextRight" .. profitIndex]

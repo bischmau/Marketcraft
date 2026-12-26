@@ -39,6 +39,7 @@ return {
                 tr("/mc — open Marketcraft options", "/mc — Marketcraft-Optionen öffnen"),
                 tr("/mc <item name, ID or link> — open price history", "/mc <Itemname, ID oder Link> — Preisverlauf öffnen"),
                 tr("/mc status — show scan status", "/mc status — Scanstatus anzeigen"),
+                tr("/mc drops — open the target drop ranking", "/mc drops — Beute-Rangliste öffnen"),
                 tr("/mc alerts — list active price alerts", "/mc alerts — aktive Preisalarme anzeigen"),
                 tr("/mc alerts triggered — list triggered alerts", "/mc alerts triggered — ausgelöste Alarme anzeigen"),
                 tr("/mc del alerts — delete all active price alerts", "/mc del alerts — alle aktiven Preisalarme löschen"),
@@ -202,6 +203,7 @@ return {
         section("SMA line", "SMA-Linie"),
         option("smaPeriod", "SMA period (daily lows)", "SMA-Zeitraum (Tagestiefs)", "dropdown", smaPeriods),
         option("averagePoint", "SMA line color", "Farbe der SMA-Linie", "color"),
+        option("estimatedSMALine", L.HISTORY_ESTIMATED_SMA_COLOR, L.HISTORY_ESTIMATED_SMA_COLOR, "color"),
         option("medianLineWidth", "SMA line width (px)", "Stärke der SMA-Linie (px)", "number", 0.5, 6),
         section("Price points", "Preispunkte"),
         option("archivePoint", "Archive price point color", "Farbe der Archiv-Preispunkte", "color"),
@@ -212,6 +214,7 @@ return {
         option("historyVendorRange", "7-day price distance (%) · 0 = off", "7-Tage-Preisabstand (%) · 0 = aus", "number", 0, 1000),
         section("Quantity line", "Mengenlinie"),
         option("quantityLine", "Quantity line color", "Farbe der Mengenlinie", "color"),
+        option("estimatedQuantityLine", L.HISTORY_ESTIMATED_QUANTITY_COLOR, L.HISTORY_ESTIMATED_QUANTITY_COLOR, "color"),
         option("quantityLineWidth", "Quantity line width (px)", "Stärke der Mengenlinie (px)", "number", 0.5, 6),
         section("Quantity points", "Mengenpunkte"),
         option("quantityPoint", "Quantity point color", "Farbe der Mengenpunkte", "color"),
@@ -225,10 +228,12 @@ return {
         option("lootAlertSound", "Play alert sound", "Warnton abspielen", "flag"),
         option("lootHideInInstances", "Hide in dungeons and raids", "In Dungeons und Raids ausblenden", "flag"),
         option("lootRaidDuration", "Raid warning duration (seconds)", "Dauer der Raidwarnung (Sekunden)", "number", warning.minimum, warning.maximum),
-        option("lootRepeatDelay", "Repeat delay per mob type (seconds)", "Wartezeit pro Gegnertyp (Sekunden)", "number", 0, 99999),
+        {key = "lootRepeatDelay", label = L.LOOT_REPEAT_DELAY, kind = "number", a = 0, b = 99999 / 60},
         section("Minimums", "Mindestwerte"),
         option("lootMinChance", "Drop chance (%)", "Beutechance (%)", "number", 0, 100),
         option("lootMinPrice", "AH price per item (gold)", "AH-Stückpreis (Gold)", "number", 0, 99999),
+        {key = "lootMaxPriceAge", label = L.LOOT_MAX_PRICE_AGE, kind = "number", a = 0, b = 99999},
+        {key = "lootIgnoredMobs", label = L.LOOT_IGNORED_MOBS, kind = "text", a = 1024, help = L.LOOT_IGNORED_MOBS_HELP},
         {action = addon.TestValuableLoot, label = L.PRICE_ALERT_TEST},
     },
 
@@ -302,9 +307,15 @@ local function makeControl(panel, spec, y, prefs)
     text(panel, spec.label, "GameFontHighlight", 19, y - 5, 270)
     local control, sync
     local function save(value)
+        local changed = prefs[key] ~= value
         prefs[key] = value
         sync()
         addon.Refresh()
+        if changed and prefs == addon.lootPreferences and addon.RefreshTargetDropRanking
+            and (key == "lootMinPrice" or key == "lootMinChance" or key == "lootMaxPriceAge"
+                or key == "lootIgnoredMobs") then
+            addon.RefreshTargetDropRanking()
+        end
     end
     if kind == "flag" then
         control = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
@@ -331,7 +342,9 @@ local function makeControl(panel, spec, y, prefs)
             text(panel, silver, "GameFontHighlight", 388, y - 5, 58)
         end
         sync = function()
-            local value = prefs[key] == nil and "" or tostring(prefs[key])
+            local value = prefs[key]
+            if key == "lootRepeatDelay" then value = math.floor(value / 60 * 10000 + 0.5) / 10000 end
+            value = value == nil and "" or tostring(value)
             local editing = control:HasFocus()
             valueLabel:SetText(value)
             valueLabel:SetShown(not editing)
@@ -345,8 +358,9 @@ local function makeControl(panel, spec, y, prefs)
             if key == "cutPercent" and number and number < 0 and number ~= -1 then
                 sync()
             elseif number and number >= spec.a and number <= spec.b then
+                if key == "lootRepeatDelay" then number = number * 60 end
                 local scale = key == "lootMinPrice" and 10000 or key == "lootMinChance" and 100
-                    or (key == "lootRepeatDelay" or key == "lootRaidDuration") and 1
+                    or (key == "lootRepeatDelay" or key == "lootRaidDuration" or key == "lootMaxPriceAge") and 1
                 if scale then number = math.floor(number * scale + 0.5) / scale end
                 save(number)
             else
@@ -393,6 +407,7 @@ local function makeControl(panel, spec, y, prefs)
         control:SetScript("OnClick", function()
             if not ColorPickerFrame or not ColorPickerFrame.SetupColorPickerAndShow then return end
             local old = prefs[key]
+            local saved = rawget(prefs, key)
             local picker = ColorPickerFrame
             local content = picker.Content
             local hex = content and content.HexBox
@@ -417,7 +432,7 @@ local function makeControl(panel, spec, y, prefs)
                     end
                     save({r, g, b})
                 end,
-                cancelFunc = function() save(old) end,
+                cancelFunc = function() save(saved) end,
             })
         end)
     end
@@ -433,7 +448,9 @@ local function makeControl(panel, spec, y, prefs)
                 addon.TooltipValue(GameTooltip, tr("Level 40 and above", "Ab Stufe 40"), addon.DefaultProfitThreshold(40) .. " " .. silver)
             else
                 GameTooltip:AddLine(spec.label)
-                if help then
+                if spec.help then
+                    GameTooltip:AddLine(spec.help, 1, 1, 1, true)
+                elseif help then
                     GameTooltip:AddLine(tr(help[1], help[2]), 1, 1, 1, true)
                 else
                     if spec.b then GameTooltip:AddLine(spec.b, 1, 1, 1, true) end
@@ -456,6 +473,329 @@ local function makeControl(panel, spec, y, prefs)
 end
 
 local attachSettingsSearch
+
+local targetDropWindow
+
+-- Drop Tables can omit dungeon maps or record them against the surrounding zone.
+local instanceDropNPCs = {}
+for area, ids in pairs({
+    [1477] = {5263, 5269}, -- Temple of Atal'Hakkar
+    [16544] = {245999, 246003, 246008, 246016, 246017, 246020, 246600, 246602, 246664,
+        246683, 246888, 246890, 246990, 246992, 246993, 247001, 247003, 247016, 247032, 247126,
+        255065, 255066, 255068, 255069, 255070, 255071, 255072, 269134}, -- City of Dalaran
+    [16732] = {260804}, -- Excavation Site: Wetlands
+    [16871] = {260152}, -- The Barrow Deeps
+}) do
+    for _, id in ipairs(ids) do instanceDropNPCs[id] = area end
+end
+
+local function questieNpcData()
+    local questie = GetLibQuestieDB and GetLibQuestieDB(7, "Marketcraft")
+    return questie and questie.Npc
+end
+
+local function showMobTooltip(owner, entry)
+    if not entry then return end
+    local records = DropTablesData and DropTablesData.GetMob and DropTablesData.GetMob(entry.npc)
+    local npc = questieNpcData()
+    local rank = npc and npc.rank and npc.rank(entry.npc)
+    local low = records and records.minLevel or npc and npc.minLevel and npc.minLevel(entry.npc)
+    local high = records and records.maxLevel or npc and npc.maxLevel and npc.maxLevel(entry.npc)
+    local level = low and high and low ~= high and ("%d–%d"):format(low, high)
+        or low or high or L.LOOT_MOB_UNKNOWN
+    local opened = 0
+    if records then
+        for _, bucket in pairs(records.buckets) do opened = opened + bucket.opened end
+    end
+    GameTooltip:SetOwner(owner, "ANCHOR_CURSOR")
+    GameTooltip:AddLine(entry.name)
+    GameTooltip:AddDoubleLine(L.LOOT_MOB_LEVEL, tostring(level))
+    GameTooltip:AddDoubleLine(L.LOOT_MOB_RANK, L.LOOT_MOB_RANKS[rank] or L.LOOT_MOB_UNKNOWN)
+    if entry.zone ~= "—" then GameTooltip:AddDoubleLine(L.LOOT_ZONE, entry.zone) end
+    GameTooltip:AddDoubleLine("NPC-ID", tostring(entry.npc))
+    if records then GameTooltip:AddDoubleLine(L.LOOT_MOB_LOOTED, tostring(opened)) end
+    GameTooltip:Show()
+end
+
+local function makeTargetDropRanking()
+    local frame = CreateFrame("Frame", "MarketcraftTargetDropRanking", UIParent, "BackdropTemplate")
+    frame:SetSize(636, 396)
+    frame:SetPoint("CENTER")
+    frame:SetFrameStrata("DIALOG")
+    frame:SetClampedToScreen(true)
+    frame:SetMovable(true)
+    frame:EnableMouse(true)
+    frame:RegisterForDrag("LeftButton")
+    frame:SetScript("OnDragStart", frame.StartMoving)
+    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
+    frame:SetBackdrop({bgFile="Interface/Tooltips/UI-Tooltip-Background",
+        edgeFile="Interface/Tooltips/UI-Tooltip-Border", edgeSize=14,
+        insets={left=5,right=5,top=5,bottom=5}})
+    frame:SetBackdropColor(0.055, 0.075, 0.10, 0.98)
+    frame:SetBackdropBorderColor(0.35, 0.48, 0.55)
+    frame:Hide()
+    tinsert(UISpecialFrames, "MarketcraftTargetDropRanking")
+    local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", -4, -4)
+    text(frame, L.LOOT_RANKING_TITLE, "GameFontNormalLarge", 19, -18, 425)
+    local openWorld = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+    openWorld:SetSize(22, 22)
+    openWorld:SetPoint("TOPLEFT", 452, -14)
+    text(frame, L.LOOT_OPEN_WORLD_ONLY, "GameFontHighlightSmall", 477, -19, 122)
+
+    local headings = {L.LOOT_MOB, L.LOOT_ZONE, L.LOOT_DROP, L.LOOT_CHANCE, L.LOOT_GOLD, L.LOOT_GOLD_PER_KILL}
+    local widths = {136, 108, 146, 55, 59, 77}
+    local contentWidth, rowHeight = 581, 26
+    local status = text(frame, "", "GameFontHighlight", 19, -81, contentWidth)
+    local scroll = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 19, -71)
+    scroll:SetPoint("BOTTOMRIGHT", -36, 16)
+    local content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(contentWidth, 1)
+    scroll:SetScrollChild(content)
+
+    local rows, headers = {}, {}
+    local sortColumn, ascending = 6, false
+    local updateView
+    local x = 0
+    for column, width in ipairs(widths) do
+        local header = CreateFrame("Button", nil, frame)
+        header:SetSize(width, 20)
+        header:SetPoint("TOPLEFT", 19 + x, -47)
+        header:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight", "ADD")
+        header.caption = text(header, headings[column], "GameFontNormalSmall", 0, -5, width - 6)
+        if column >= 4 then header.caption:SetJustifyH("RIGHT") end
+        header.arrow = header:CreateTexture(nil, "OVERLAY")
+        header.arrow:SetTexture("Interface/Buttons/UI-SortArrow")
+        header.arrow:SetSize(9, 8)
+        header:SetScript("OnClick", function()
+            if sortColumn == column then ascending = not ascending
+            else sortColumn, ascending = column, column <= 3 end
+            updateView(true)
+        end)
+        headers[column] = header
+        x = x + width
+    end
+    for rank = 1, math.ceil(309 / rowHeight) + 1 do
+        local row = CreateFrame("Frame", nil, content)
+        row:SetSize(contentWidth, rowHeight)
+        row:Hide()
+        local shade = row:CreateTexture(nil, "BACKGROUND")
+        shade:SetAllPoints()
+        row.shade = shade
+        row.cells = {}
+        x = 0
+        for column, width in ipairs(widths) do
+            local parent, left = row, x
+            if column == 1 then
+                local mob = CreateFrame("Frame", nil, row)
+                mob:SetPoint("TOPLEFT", x, 0)
+                mob:SetSize(width, rowHeight)
+                mob:EnableMouse(true)
+                mob:SetScript("OnEnter", function(self) showMobTooltip(self, row.entry) end)
+                mob:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                parent, left = mob, 0
+            elseif column == 3 then
+                local drop = CreateFrame("Button", nil, row)
+                drop:SetPoint("TOPLEFT", x, 0)
+                drop:SetSize(width, rowHeight)
+                drop:SetHighlightTexture("Interface/QuestFrame/UI-QuestTitleHighlight", "ADD")
+                drop:SetScript("OnClick", function()
+                    if row.entry then addon.OpenHistory(row.entry.drop.id) end
+                end)
+                drop:SetScript("OnEnter", function(self)
+                    if not row.entry then return end
+                    GameTooltip:SetOwner(self, "ANCHOR_CURSOR")
+                    GameTooltip:SetItemByID(row.entry.drop.id)
+                    GameTooltip:Show()
+                end)
+                drop:SetScript("OnLeave", function() GameTooltip:Hide() end)
+                parent, left = drop, 0
+            end
+            local cell = text(parent, "", "GameFontHighlightSmall", left, -7, width - 6)
+            cell:SetWordWrap(false)
+            if column >= 4 then cell:SetJustifyH("RIGHT") end
+            row.cells[column] = cell
+            x = x + width
+        end
+        rows[rank] = row
+    end
+
+    local allResults, results, displayedOffset, generation, pending = nil, nil, nil, 0, false
+    local itemRequests, itemSortPending = {}, false
+    local function itemName(id, request)
+        local name = C_Item.GetItemNameByID(id)
+        if not name and request and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+        return name or L.LOOT_ITEM:format(id)
+    end
+    local function renderRows()
+        local offset = math.floor(scroll:GetVerticalScroll() / rowHeight)
+        if offset == displayedOffset then return end
+        displayedOffset = offset
+        for index, row in ipairs(rows) do
+            local rank = offset + index
+            local entry, cells = results and results[rank], row.cells
+            row:SetShown(entry ~= nil)
+            row.entry = entry
+            if entry then
+                row:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(rank - 1) * rowHeight)
+                row.shade:SetColorTexture(0.35, 0.48, 0.55, rank % 2 == 0 and 0.12 or 0)
+                cells[1]:SetText(entry.name)
+                cells[2]:SetText(entry.zone)
+                cells[3]:SetText(itemName(entry.drop.id, true))
+                cells[4]:SetFormattedText("%.1f%%", entry.drop.chance)
+                cells[5]:SetText(addon.Money(entry.drop.price))
+                local value = addon.Money(entry.value)
+                cells[6]:SetText(value ~= "" and value or "<1|TInterface\\MoneyFrame\\UI-CopperIcon:12|t")
+            end
+        end
+    end
+    scroll:HookScript("OnVerticalScroll", renderRows)
+    updateView = function(resetScroll)
+        local filter = addon.lootPreferences.lootRankingOpenWorld
+        openWorld:SetChecked(filter)
+        for column, header in ipairs(headers) do
+            local sorted = sortColumn == column
+            header.caption:SetWidth(widths[column] - (sorted and 18 or 6))
+            if sorted then
+                header.arrow:ClearAllPoints()
+                header.arrow:SetPoint("LEFT", header.caption, "LEFT", column >= 4 and widths[column] - 15
+                    or math.min(header.caption:GetStringWidth() + 4, widths[column] - 13), 0)
+                local top = ascending and 1 or 0
+                header.arrow:SetTexCoord(0, 0.5625, top, 1 - top)
+            end
+            header.arrow:SetShown(sorted)
+        end
+        results = allResults and {}
+        local itemKeys = {}
+        for _, entry in ipairs(allResults or {}) do
+            if not filter or entry.openWorld then
+                local drop = entry.drop
+                if sortColumn == 1 then entry.sortKey = entry.name:lower()
+                elseif sortColumn == 2 then entry.sortKey = entry.zone ~= "—" and entry.zone:lower() or nil
+                elseif sortColumn == 3 then
+                    if itemKeys[drop.id] == nil then
+                        local name = C_Item.GetItemNameByID(drop.id)
+                        itemKeys[drop.id] = name and name:lower() or false
+                        if not name and not itemRequests[drop.id] and C_Item.RequestLoadItemDataByID then
+                            itemRequests[drop.id] = true
+                            C_Item.RequestLoadItemDataByID(drop.id)
+                        end
+                    end
+                    entry.sortKey = itemKeys[drop.id] or nil
+                elseif sortColumn == 4 then entry.sortKey = drop.chance
+                elseif sortColumn == 5 then entry.sortKey = drop.price
+                else entry.sortKey = entry.value end
+                results[#results + 1] = entry
+            end
+        end
+        if results then
+            table.sort(results, function(a, b)
+                local av, bv = a.sortKey, b.sortKey
+                if av == bv then return a.npc < b.npc end
+                if av == nil then return false end
+                if bv == nil then return true end
+                if ascending then return av < bv end
+                return av > bv
+            end)
+        end
+        displayedOffset = nil
+        status:SetText(not results and L.LOOT_DATA_UNAVAILABLE or #results == 0 and L.LOOT_NO_MATCHES or "")
+        content:SetHeight(math.max(1, (results and #results or 0) * rowHeight))
+        scroll:UpdateScrollChildRect()
+        scroll:SetVerticalScroll(resetScroll and 0 or math.min(scroll:GetVerticalScroll(), scroll:GetVerticalScrollRange()))
+        renderRows()
+    end
+    openWorld:SetScript("OnClick", function(self)
+        addon.lootPreferences.lootRankingOpenWorld = not not self:GetChecked()
+        updateView(true)
+    end)
+    local function render(list)
+        allResults = list
+        local maps = {}
+        local zoneType = Enum and Enum.UIMapType and Enum.UIMapType.Zone
+        local npc = list and questieNpcData()
+        local function mapInfo(id)
+            if not id then return end
+            if maps[id] == nil then maps[id] = C_Map and C_Map.GetMapInfo and C_Map.GetMapInfo(id) or false end
+            return maps[id]
+        end
+        for _, entry in ipairs(list or {}) do
+            local instance = instanceDropNPCs[entry.npc]
+            local bestMap, bestCount, outdoorMap, outdoorCount
+            for id, observations in pairs(entry.maps or {}) do
+                if not bestCount or observations > bestCount or (observations == bestCount and id < bestMap) then
+                    bestMap, bestCount = id, observations
+                end
+                local info = mapInfo(id)
+                if not instance and zoneType and info and info.mapType == zoneType
+                    and (not outdoorCount or observations > outdoorCount or (observations == outdoorCount and id < outdoorMap)) then
+                    outdoorMap, outdoorCount = id, observations
+                end
+            end
+            entry.openWorld = outdoorMap ~= nil
+            if not instance and not entry.openWorld and npc and npc.zoneID then instance = npc.zoneID(entry.npc) end
+            local info = mapInfo(outdoorMap or bestMap)
+            entry.zone = L.LOOT_INSTANCE_ZONES[instance] or (info and info.name) or "—"
+            entry.name = entry.name or (npc and npc.name and npc.name(entry.npc)) or L.LOOT_NPC:format(entry.npc)
+        end
+        updateView()
+    end
+    function addon.RefreshTargetDropRanking()
+        if not frame:IsVisible() then return end
+        generation = generation + 1
+        if pending then return end
+        pending = true
+        if not results then status:SetText(L.LOOT_RANKING_LOADING) end
+        C_Timer.After(0.15, function()
+            pending = false
+            if not frame:IsVisible() then return end
+            local current = generation
+            addon.FindTargetDropRanking(function()
+                return current == generation and frame:IsVisible()
+            end, render)
+        end)
+    end
+    frame:SetScript("OnShow", function()
+        updateView()
+        addon.RefreshTargetDropRanking()
+    end)
+    frame:SetScript("OnHide", function() generation = generation + 1 end)
+    frame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+    frame:RegisterEvent("ADDON_LOADED")
+    frame:SetScript("OnEvent", function(_, event, id, success)
+        if not frame:IsVisible() then return end
+        if event == "ADDON_LOADED" then
+            if id == "Auctionator" or id == "DropTables_Data" or id == "QuestieDB" then addon.RefreshTargetDropRanking() end
+        else
+            local requested = itemRequests[id]
+            itemRequests[id] = nil
+            if not success then return end
+            if requested and sortColumn == 3 and not itemSortPending then
+                itemSortPending = true
+                C_Timer.After(0.15, function()
+                    itemSortPending = false
+                    if frame:IsVisible() and sortColumn == 3 then updateView() end
+                end)
+            end
+            for _, row in ipairs(rows) do
+                if row.entry and row.entry.drop.id == id then row.cells[3]:SetText(itemName(id)) end
+            end
+        end
+    end)
+    return frame
+end
+
+function addon.OpenTargetDropRanking()
+    if not addon.lootPreferences then return end
+    targetDropWindow = targetDropWindow or makeTargetDropRanking()
+    if targetDropWindow:IsShown() then
+        targetDropWindow:Raise()
+        addon.RefreshTargetDropRanking()
+    else
+        targetDropWindow:Show()
+    end
+end
 
 local function makePage(definition, pages)
     local prefs = definition.preferences or addon.preferences
@@ -533,6 +873,7 @@ local function makePage(definition, pages)
             end
             refresh()
             addon.Refresh()
+            if prefs == addon.lootPreferences and addon.RefreshTargetDropRanking then addon.RefreshTargetDropRanking() end
         end)
         refresh()
         canvas:SetScript("OnShow", refresh)

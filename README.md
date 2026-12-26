@@ -8,7 +8,7 @@ A trading GUI for the WoW Auction House. Track prices, spot deals, and check if 
 
 Marketcraft is an extension for Auctionator in World of Warcraft: Forever.
 
-Target Drops combines recent AH prices with estimated drop chances from [Forever Drop Tables Data](https://www.curseforge.com/wow/addons/forever-drop-tables-data). Configure chat, local raid warnings and sound in Marketcraft's settings.
+Target Drops combines recent AH prices with estimated drop chances from [Forever Drop Tables Data](https://www.curseforge.com/wow/addons/forever-drop-tables-data). Configure chat, local raid warnings, sound and the mob ignore list in Marketcraft's settings. Use `/mc drops` to rank matching mobs by expected auction value per kill.
 
 ## Installation
 
